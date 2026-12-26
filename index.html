@@ -50,6 +50,19 @@
       border-bottom: 1px solid rgba(255, 255, 255, 0.12);
       z-index: 10;
     }
+    @media (max-height: 500px) {
+      header {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        padding: 4px 8px;
+        gap: 6px;
+        scrollbar-width: none;
+      }
+      header::-webkit-scrollbar { display: none; }
+      header .group { flex-wrap: nowrap; flex-shrink: 0; gap: 4px; }
+      header .hud { flex-shrink: 0; gap: 6px; font-size: 12px; }
+      header select, header button { padding: 4px 7px; font-size: 12px; }
+    }
     .group {
       display: flex;
       flex-wrap: wrap;
@@ -1809,30 +1822,40 @@
   // --- Layout & Offscreen Sprite Cache ---
   function computeLayout() {
     let cols = 8;
-    if (state) {
-      if (state.mode === 'pyramid') cols = 7;
-      else if (state.mode === 'tripeaks') cols = 10;
-      else cols = state.tableau.length;
-    }
-    const maxW = Math.floor((viewW - 24 - (cols - 1) * 8) / cols);
-    const cardW = Math.max(36, Math.min(104, maxW));
+    const modeNow = state ? state.mode : mode;
+    if (modeNow === 'pyramid') cols = 7;
+    else if (modeNow === 'tripeaks') cols = 10;
+    else if (state) cols = state.tableau.length;
+
+    const topY = viewH < 420 ? 8 : 14;
+    const rowGap = viewH < 420 ? 10 : 18;
+    const bottomPad = 10;
+
+    const maxWFromWidth = Math.floor((viewW - 24 - (cols - 1) * 6) / cols);
+    let heightFactor = 3.5;
+    if (modeNow === 'pyramid') heightFactor = 4.72;
+    else if (modeNow === 'tripeaks') heightFactor = 3.45;
+
+    const maxHFromHeight = Math.floor((viewH - topY - rowGap - bottomPad) / heightFactor);
+    const maxWFromHeight = Math.floor(maxHFromHeight / 1.38);
+
+    const cardW = Math.max(30, Math.min(104, maxWFromWidth, maxWFromHeight));
     const cardH = Math.round(cardW * 1.38);
     const totalCardsW = cols * cardW;
-    const gapX = Math.max(5, Math.min(18, Math.floor((viewW - totalCardsW - 24) / Math.max(1, cols - 1))));
+    const gapX = Math.max(4, Math.min(18, Math.floor((viewW - totalCardsW - 20) / Math.max(1, cols - 1))));
     const usedW = totalCardsW + gapX * (cols - 1);
     const marginX = Math.max(10, Math.floor((viewW - usedW) / 2));
-    const topY = 14;
-    const rowY = topY + cardH + 18;
-    const faceDownStep = Math.max(9, Math.round(cardH * 0.12));
-    const faceUpStep = Math.max(18, Math.round(cardH * 0.24));
+    const rowY = topY + cardH + rowGap;
+    const faceDownStep = Math.max(6, Math.round(cardH * 0.12));
+    const faceUpStep = Math.max(12, Math.round(cardH * 0.24));
 
     layout = { cardW, cardH, gapX, marginX, topY, rowY, faceDownStep, faceUpStep, cols };
   }
 
   function resizeCanvas() {
     const rect = canvas.getBoundingClientRect();
-    viewW = Math.max(320, rect.width);
-    viewH = Math.max(320, rect.height);
+    viewW = Math.max(280, rect.width);
+    viewH = Math.max(180, rect.height);
     dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
     canvas.width = Math.round(viewW * dpr);
     canvas.height = Math.round(viewH * dpr);
@@ -1943,11 +1966,17 @@
   }
 
   function getTableauCardY(col, idx) {
-    let y = layout.rowY;
-    for (let i = 0; i < idx; i++) {
-      y += col[i].faceUp ? layout.faceUpStep : layout.faceDownStep;
+    if (idx <= 0) return layout.rowY;
+    let totalNatural = 0;
+    let offset = 0;
+    for (let i = 0; i < col.length - 1; i++) {
+      const step = col[i].faceUp ? layout.faceUpStep : layout.faceDownStep;
+      totalNatural += step;
+      if (i < idx) offset += step;
     }
-    return y;
+    const avail = Math.max(24, viewH - layout.rowY - layout.cardH - 8);
+    const scale = totalNatural > avail ? avail / totalNatural : 1;
+    return layout.rowY + Math.round(offset * scale);
   }
 
   function getPyramidCardPos(r, c) {
