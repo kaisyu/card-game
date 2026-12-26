@@ -220,6 +220,46 @@
       font-size: 12.5px;
       color: #94a3b8;
     }
+    #records-modal {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.68);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 25;
+      padding: 16px;
+    }
+    #records-modal.open { display: flex; }
+    .records-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    .records-table th, .records-table td {
+      padding: 8px 6px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      text-align: left;
+    }
+    .records-table th {
+      color: #94a3b8;
+      font-weight: 600;
+      font-size: 12px;
+    }
+    .records-table tr.top1 td:first-child { color: #fde047; font-weight: 700; }
+    .records-empty {
+      text-align: center;
+      padding: 24px 8px;
+      color: #94a3b8;
+      font-size: 13.5px;
+    }
+    .win-badge {
+      color: #fde047;
+      font-size: 13px;
+      font-weight: 700;
+      margin: -10px 0 14px;
+    }
   </style>
 </head>
 <body>
@@ -259,6 +299,7 @@
         <option value="ko">한국어</option>
         <option value="en">English</option>
       </select>
+      <button id="btn-records" title="게임별 Top 5 기록">🏆 기록</button>
       <button id="btn-help" title="게임 규칙 및 도움말">❓ 도움말</button>
     </div>
     <div class="hud">
@@ -274,7 +315,24 @@
       <div class="modal-card">
         <h2 id="win-title">클리어 축하합니다!</h2>
         <p id="win-stats"></p>
-        <button id="btn-win-new" class="primary">다음 판 시작</button>
+        <div id="win-badge" class="win-badge" style="display:none;"></div>
+        <div style="display:flex;gap:8px;justify-content:center;">
+          <button id="btn-win-records">🏆 기록</button>
+          <button id="btn-win-new" class="primary">다음 판 시작</button>
+        </div>
+      </div>
+    </div>
+    <div id="records-modal">
+      <div class="help-card">
+        <div class="help-head">
+          <h2 id="records-title">게임별 Top 5 기록</h2>
+          <button id="btn-records-close" aria-label="닫기">✕</button>
+        </div>
+        <div class="help-tabs" id="records-tabs"></div>
+        <div class="help-body" id="records-body"></div>
+        <div style="display:flex;justify-content:flex-end;">
+          <button id="btn-records-clear" style="font-size:12px;color:#fca5a5;">현재 게임 기록 초기화</button>
+        </div>
       </div>
     </div>
     <div id="help-modal">
@@ -328,18 +386,27 @@
   const btnBgm = document.getElementById('btn-bgm');
   const selBgm = document.getElementById('sel-bgm');
   const btnHelp = document.getElementById('btn-help');
+  const btnRecords = document.getElementById('btn-records');
   const hudMoves = document.getElementById('hud-moves');
   const hudTime = document.getElementById('hud-time');
   const toastEl = document.getElementById('toast');
   const winModal = document.getElementById('win-modal');
   const winTitle = document.getElementById('win-title');
   const winStats = document.getElementById('win-stats');
+  const winBadge = document.getElementById('win-badge');
+  const btnWinRecords = document.getElementById('btn-win-records');
   const btnWinNew = document.getElementById('btn-win-new');
   const helpModal = document.getElementById('help-modal');
   const helpTitle = document.getElementById('help-title');
   const helpTabs = document.getElementById('help-tabs');
   const helpBody = document.getElementById('help-body');
   const btnHelpClose = document.getElementById('btn-help-close');
+  const recordsModal = document.getElementById('records-modal');
+  const recordsTitle = document.getElementById('records-title');
+  const recordsTabs = document.getElementById('records-tabs');
+  const recordsBody = document.getElementById('records-body');
+  const btnRecordsClose = document.getElementById('btn-records-close');
+  const btnRecordsClear = document.getElementById('btn-records-clear');
 
   // --- Internationalization (ko / en) ---
   const LANG_KEY = 'cardgame_lang';
@@ -394,6 +461,17 @@
       helpBtn: '❓ 도움말',
       helpBtnTitle: '게임 규칙 및 도움말',
       helpTitle: '게임 규칙 및 도움말',
+      recordsBtn: '🏆 기록',
+      recordsBtnTitle: '게임별 Top 5 기록',
+      recordsTitle: '게임별 Top 5 기록',
+      recordsClear: '현재 게임 기록 초기화',
+      recordsClearedToast: '기록이 초기화되었습니다.',
+      recordsEmpty: '아직 클리어 기록이 없습니다.',
+      recRank: '순위',
+      recMoves: '이동',
+      recTime: '시간',
+      recDate: '날짜',
+      winTopBadge: (r) => `🏆 Top 5 신기록 달성! (#${r})`,
       moves: (n) => `이동: ${n}`,
       winTitle: '클리어 축하합니다!',
       winStats: (m, t) => `이동 횟수: ${m}회 · 소요 시간: ${t}`,
@@ -512,6 +590,17 @@
       helpBtn: '❓ Help',
       helpBtnTitle: 'Game Rules & Help',
       helpTitle: 'Game Rules & Help',
+      recordsBtn: '🏆 Records',
+      recordsBtnTitle: 'Top 5 Records per Game',
+      recordsTitle: 'Top 5 Records',
+      recordsClear: 'Reset Current Game Records',
+      recordsClearedToast: 'Records cleared.',
+      recordsEmpty: 'No clear records yet.',
+      recRank: '#',
+      recMoves: 'Moves',
+      recTime: 'Time',
+      recDate: 'Date',
+      winTopBadge: (r) => `🏆 New Top 5 Record! (#${r})`,
       moves: (n) => `Moves: ${n}`,
       winTitle: 'You Win!',
       winStats: (m, t) => `Moves: ${m} · Time: ${t}`,
@@ -647,6 +736,9 @@
     btnAuto.textContent = t.auto;
     btnHelp.textContent = t.helpBtn;
     btnHelp.title = t.helpBtnTitle;
+    btnRecords.textContent = t.recordsBtn;
+    btnRecords.title = t.recordsBtnTitle;
+    btnWinRecords.textContent = t.recordsBtn;
     winTitle.textContent = t.winTitle;
     btnWinNew.textContent = t.winNext;
     if (gameWon) winStats.textContent = t.winStats(moves, formatTime(elapsedSec));
@@ -654,7 +746,82 @@
     audio.updateButtons();
     updateHud();
     if (helpModal.classList.contains('open')) renderHelpModal();
+    if (recordsModal.classList.contains('open')) renderRecordsModal();
     if (state) requestRender();
+  }
+
+  // --- Top 5 Records (localStorage) ---
+  const RECORDS_KEY = 'cardgame_records';
+  let recordsTab = 'klondike';
+
+  function loadAllRecords() {
+    try {
+      const raw = localStorage.getItem(RECORDS_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveAllRecords(all) {
+    try {
+      localStorage.setItem(RECORDS_KEY, JSON.stringify(all));
+    } catch {}
+  }
+
+  function recordWin(gameMode, moveCount, timeSec) {
+    const all = loadAllRecords();
+    const list = Array.isArray(all[gameMode]) ? all[gameMode].slice() : [];
+    const entry = { moves: moveCount, timeSec, date: Date.now() };
+    list.push(entry);
+    list.sort((a, b) => (a.moves - b.moves) || (a.timeSec - b.timeSec));
+    const top5 = list.slice(0, 5);
+    all[gameMode] = top5;
+    saveAllRecords(all);
+    const idx = top5.indexOf(entry);
+    return idx !== -1 ? idx + 1 : 0;
+  }
+
+  function renderRecordsModal() {
+    const t = tr();
+    recordsTitle.textContent = t.recordsTitle;
+    btnRecordsClear.textContent = t.recordsClear;
+    const modeKeys = ['klondike', 'freecell', 'spider', 'yukon', 'pyramid', 'tripeaks'];
+    recordsTabs.innerHTML = '';
+    for (const k of modeKeys) {
+      const b = document.createElement('button');
+      b.textContent = t.modes[k];
+      if (k === recordsTab) b.classList.add('active');
+      b.addEventListener('click', () => {
+        audio.uiClick();
+        recordsTab = k;
+        renderRecordsModal();
+      });
+      recordsTabs.appendChild(b);
+    }
+
+    const all = loadAllRecords();
+    const list = Array.isArray(all[recordsTab]) ? all[recordsTab] : [];
+    if (!list.length) {
+      recordsBody.innerHTML = `<div class="records-empty">${t.recordsEmpty}</div>`;
+      return;
+    }
+    const locale = lang === 'ko' ? 'ko-KR' : 'en-US';
+    const rowsHtml = list.map((rec, i) => {
+      const dStr = new Date(rec.date).toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+      return `<tr class="${i === 0 ? 'top1' : ''}">
+        <td>#${i + 1}</td>
+        <td>${rec.moves}</td>
+        <td>${formatTime(rec.timeSec)}</td>
+        <td>${dStr}</td>
+      </tr>`;
+    }).join('');
+    recordsBody.innerHTML = `
+      <table class="records-table">
+        <thead><tr><th>${t.recRank}</th><th>${t.recMoves}</th><th>${t.recTime}</th><th>${t.recDate}</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    `;
   }
 
   // --- Web Audio Engine (SFX & Ambient BGM) ---
@@ -1711,6 +1878,13 @@
     if (won) {
       gameWon = true;
       winStats.textContent = tr().winStats(moves, formatTime(elapsedSec));
+      const rank = recordWin(state.mode, moves, elapsedSec);
+      if (rank > 0) {
+        winBadge.textContent = tr().winTopBadge(rank);
+        winBadge.style.display = 'block';
+      } else {
+        winBadge.style.display = 'none';
+      }
       winModal.classList.add('open');
       audio.win();
     }
@@ -3242,6 +3416,33 @@
     }
   });
 
+  const openRecordsModal = () => {
+    audio.uiClick();
+    recordsTab = mode;
+    renderRecordsModal();
+    recordsModal.classList.add('open');
+  };
+  btnRecords.addEventListener('click', openRecordsModal);
+  btnWinRecords.addEventListener('click', openRecordsModal);
+  btnRecordsClose.addEventListener('click', () => {
+    audio.uiClick();
+    recordsModal.classList.remove('open');
+  });
+  recordsModal.addEventListener('click', (e) => {
+    if (e.target === recordsModal) {
+      audio.uiClick();
+      recordsModal.classList.remove('open');
+    }
+  });
+  btnRecordsClear.addEventListener('click', () => {
+    audio.uiClick();
+    const all = loadAllRecords();
+    delete all[recordsTab];
+    saveAllRecords(all);
+    renderRecordsModal();
+    showToast(tr().recordsClearedToast);
+  });
+
   btnNew.addEventListener('click', () => {
     audio.deal();
     startNewGame();
@@ -3292,7 +3493,9 @@
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && helpModal.classList.contains('open')) {
+    if (e.key === 'Escape' && recordsModal.classList.contains('open')) {
+      recordsModal.classList.remove('open');
+    } else if (e.key === 'Escape' && helpModal.classList.contains('open')) {
       helpModal.classList.remove('open');
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
