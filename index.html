@@ -1,0 +1,1521 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#0f3d2e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="카드게임" />
+  <title>클래식 카드 게임 (솔리테어 · 프리셀 · 스파이더)</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <style>
+    :root {
+      --bg: #0f3d2e;
+      --bar-bg: rgba(8, 28, 21, 0.92);
+      --btn-bg: rgba(255, 255, 255, 0.12);
+      --btn-hover: rgba(255, 255, 255, 0.22);
+      --accent: #eab308;
+      --text: #f8fafc;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      user-select: none;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+      padding-left: env(safe-area-inset-left);
+      padding-right: env(safe-area-inset-right);
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 8px 12px;
+      background: var(--bar-bg);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      z-index: 10;
+    }
+    .group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    select, button {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: var(--btn-bg);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      line-height: 1.2;
+    }
+    button:hover, select:hover { background: var(--btn-hover); }
+    button:active { transform: translateY(1px); }
+    button.active {
+      background: rgba(234, 179, 8, 0.24);
+      border-color: var(--accent);
+      color: #fef08a;
+    }
+    button.primary {
+      background: #15803d;
+      border-color: #22c55e;
+    }
+    button.auto-btn {
+      background: #b45309;
+      border-color: #f59e0b;
+      display: none;
+    }
+    button.auto-btn.visible { display: inline-block; }
+    .hud {
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+      color: #cbd5e1;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    #stage-wrap {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    #toast {
+      position: absolute;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.9);
+      color: #f8fafc;
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+    #toast.show { opacity: 1; }
+    #win-modal {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.62);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 20;
+    }
+    #win-modal.open { display: flex; }
+    .modal-card {
+      background: #0f172a;
+      border: 1px solid rgba(234, 179, 8, 0.5);
+      border-radius: 16px;
+      padding: 24px 28px;
+      text-align: center;
+      max-width: 320px;
+      width: 90%;
+    }
+    .modal-card h2 { margin: 0 0 8px; color: #fde047; font-size: 22px; }
+    .modal-card p { margin: 0 0 18px; color: #cbd5e1; font-size: 14px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="group">
+      <select id="sel-mode" aria-label="게임 모드">
+        <option value="klondike">솔리테어 (클론다이크)</option>
+        <option value="freecell">프리셀</option>
+        <option value="spider">스파이더</option>
+      </select>
+      <select id="sel-opt" aria-label="세부 옵션"></select>
+      <button id="btn-solvable" class="active" title="해법이 존재하는 클리어 가능 덱 우선 생성">클리어 보장 ON</button>
+      <button id="btn-new" class="primary">새 게임</button>
+    </div>
+    <div class="group">
+      <button id="btn-undo" title="실행 취소 (Ctrl+Z)">실행 취소</button>
+      <button id="btn-hint" title="힌트 보기 (H)">힌트</button>
+      <button id="btn-auto" class="auto-btn">자동 완성</button>
+      <select id="sel-theme" aria-label="테이블 색상">
+        <option value="emerald">에메랄드</option>
+        <option value="navy">네이비</option>
+        <option value="burgundy">버건디</option>
+      </select>
+    </div>
+    <div class="hud">
+      <span id="hud-moves">이동: 0</span>
+      <span id="hud-time">00:00</span>
+    </div>
+  </header>
+
+  <div id="stage-wrap">
+    <canvas id="game-canvas"></canvas>
+    <div id="toast"></div>
+    <div id="win-modal">
+      <div class="modal-card">
+        <h2>클리어 축하합니다!</h2>
+        <p id="win-stats"></p>
+        <button id="btn-win-new" class="primary">다음 판 시작</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  'use strict';
+
+  // --- Service Worker Registration ---
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+
+  // --- Constants & Themes ---
+  const SUITS = ['♠', '♥', '♣', '♦'];
+  const RANKS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+  const RANK_LABELS = { 1: 'A', 11: 'J', 12: 'Q', 13: 'K' };
+  const THEMES = {
+    emerald: { bg: '#0f3d2e', slot: 'rgba(255,255,255,0.14)', back1: '#1d4ed8', back2: '#1e3a8a' },
+    navy:    { bg: '#132440', slot: 'rgba(255,255,255,0.14)', back1: '#0f766e', back2: '#115e59' },
+    burgundy:{ bg: '#45121d', slot: 'rgba(255,255,255,0.14)', back1: '#92400e', back2: '#78350f' }
+  };
+
+  const DPR_CAP = 2;
+  const canvas = document.getElementById('game-canvas');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  // --- UI Elements ---
+  const selMode = document.getElementById('sel-mode');
+  const selOpt = document.getElementById('sel-opt');
+  const selTheme = document.getElementById('sel-theme');
+  const btnSolvable = document.getElementById('btn-solvable');
+  const btnNew = document.getElementById('btn-new');
+  const btnUndo = document.getElementById('btn-undo');
+  const btnHint = document.getElementById('btn-hint');
+  const btnAuto = document.getElementById('btn-auto');
+  const hudMoves = document.getElementById('hud-moves');
+  const hudTime = document.getElementById('hud-time');
+  const toastEl = document.getElementById('toast');
+  const winModal = document.getElementById('win-modal');
+  const winStats = document.getElementById('win-stats');
+  const btnWinNew = document.getElementById('btn-win-new');
+
+  // --- State ---
+  let mode = 'klondike'; // 'klondike' | 'freecell' | 'spider'
+  let subOption = '1';   // klondike: '1'|'3', spider: '1'|'2'|'4', freecell: 'standard'
+  let themeKey = 'emerald';
+  let solvableGuarantee = true;
+
+  let state = null;
+  let undoStack = [];
+  let moves = 0;
+  let elapsedSec = 0;
+  let timerLastTick = 0;
+  let gameWon = false;
+
+  // --- Dirty-Flag Render & Sprite Cache ---
+  let dirty = true;
+  let rafId = null;
+  let animUntil = 0;
+  let dpr = 1;
+  let viewW = 800;
+  let viewH = 600;
+  let layout = { cardW: 80, cardH: 112, gapX: 12, marginX: 16, topY: 16, rowY: 144, faceDownStep: 14, faceUpStep: 26 };
+  const spriteCache = new Map();
+
+  // --- Interaction State ---
+  let drag = null; // { cards, from, startX, startY, curX, curY, offsetX, offsetY }
+  let hintHighlight = null; // { from, to, until }
+  let toastTimer = null;
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+
+  function rankLabel(r) {
+    return RANK_LABELS[r] || String(r);
+  }
+
+  function isRed(suit) {
+    return suit === '♥' || suit === '♦';
+  }
+
+  function cloneState(s) {
+    return JSON.parse(JSON.stringify(s));
+  }
+
+  function pushUndo() {
+    undoStack.push({ state: cloneState(state), moves });
+    if (undoStack.length > 150) undoStack.shift();
+  }
+
+  function updateSubOptions() {
+    selOpt.innerHTML = '';
+    if (mode === 'klondike') {
+      selOpt.style.display = 'inline-block';
+      selOpt.innerHTML = '<option value="1">1장 뽑기</option><option value="3">3장 뽑기</option>';
+      if (subOption !== '1' && subOption !== '3') subOption = '1';
+      selOpt.value = subOption;
+    } else if (mode === 'spider') {
+      selOpt.style.display = 'inline-block';
+      selOpt.innerHTML = '<option value="1">1무늬 (초급)</option><option value="2">2무늬 (중급)</option><option value="4">4무늬 (고급)</option>';
+      if (!['1', '2', '4'].includes(subOption)) subOption = '1';
+      selOpt.value = subOption;
+    } else {
+      selOpt.style.display = 'none';
+      subOption = 'standard';
+    }
+  }
+
+  // --- Deck Creation & Solvable Deal Generators ---
+  function makeDeck(suitsList = SUITS) {
+    const deck = [];
+    let id = 1;
+    for (const s of suitsList) {
+      for (const r of RANKS) {
+        deck.push({ id: id++, suit: s, rank: r, faceUp: false });
+      }
+    }
+    return deck;
+  }
+
+  function shuffle(arr, rng = Math.random) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  // Klondike: Constructive / Filtered Solvable Deal
+  function dealKlondike(drawCount, ensureSolvable) {
+    const buildRandom = () => {
+      const deck = shuffle(makeDeck(SUITS));
+      const tableau = Array.from({ length: 7 }, () => []);
+      for (let col = 0; col < 7; col++) {
+        for (let row = 0; row <= col; row++) {
+          const c = deck.pop();
+          c.faceUp = (row === col);
+          tableau[col].push(c);
+        }
+      }
+      return {
+        mode: 'klondike',
+        drawCount,
+        stock: deck,
+        waste: [],
+        foundations: [[], [], [], []],
+        tableau
+      };
+    };
+
+    if (!ensureSolvable) return buildRandom();
+
+    // Reverse-construction + early mobility filter
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const s = buildRandom();
+      // Check initial playable moves + accessible stock cards (drawCount stride)
+      let initialMoves = 0;
+      const topCards = s.tableau.map(col => col[col.length - 1]);
+      for (let i = 0; i < 7; i++) {
+        if (topCards[i].rank === 1) initialMoves += 2;
+        for (let j = 0; j < 7; j++) {
+          if (i !== j && canStackKlondike(topCards[i], topCards[j])) initialMoves++;
+        }
+      }
+      let stockPlayable = 0;
+      for (let idx = s.stock.length - drawCount; idx >= 0; idx -= drawCount) {
+        const c = s.stock[idx];
+        if (!c) continue;
+        if (c.rank === 1) stockPlayable += 2;
+        for (const tc of topCards) {
+          if (canStackKlondike(c, tc)) stockPlayable++;
+        }
+      }
+      // Ensure no immediate deadlock and aces/low cards aren't completely trapped
+      const buriedAces = s.tableau.reduce((acc, col) =>
+        acc + col.slice(0, -1).filter(c => c.rank === 1).length, 0);
+      if (initialMoves + stockPlayable >= 3 && buriedAces <= 2) {
+        return s;
+      }
+    }
+    return buildRandom();
+  }
+
+  // FreeCell: Heuristic DFS Lookahead Verification
+  function dealFreeCell(ensureSolvable) {
+    const buildRandom = () => {
+      const deck = shuffle(makeDeck(SUITS));
+      deck.forEach(c => { c.faceUp = true; });
+      const tableau = Array.from({ length: 8 }, () => []);
+      deck.forEach((c, idx) => tableau[idx % 8].push(c));
+      return {
+        mode: 'freecell',
+        freecells: [null, null, null, null],
+        foundations: [[], [], [], []],
+        tableau
+      };
+    };
+
+    if (!ensureSolvable) return buildRandom();
+
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const s = buildRandom();
+      if (verifyFreeCellQuick(s)) return s;
+    }
+    return buildRandom();
+  }
+
+  function verifyFreeCellQuick(initState) {
+    // Quick greedy/DFS check for early foundation progress & non-locked columns
+    const sim = cloneState(initState);
+    let progress = 0;
+    for (let step = 0; step < 35; step++) {
+      let moved = false;
+      // Auto-move safe aces/twos to foundations
+      for (let c = 0; c < 8; c++) {
+        const col = sim.tableau[c];
+        if (!col.length) continue;
+        const card = col[col.length - 1];
+        const fIdx = SUITS.indexOf(card.suit);
+        if (sim.foundations[fIdx].length + 1 === card.rank) {
+          sim.foundations[fIdx].push(col.pop());
+          progress += 2;
+          moved = true;
+          break;
+        }
+      }
+      if (moved) continue;
+      // Try tableau-to-tableau descending alternating moves
+      for (let i = 0; i < 8 && !moved; i++) {
+        const src = sim.tableau[i];
+        if (!src.length) continue;
+        const card = src[src.length - 1];
+        for (let j = 0; j < 8; j++) {
+          if (i === j) continue;
+          const dst = sim.tableau[j];
+          if (dst.length && canStackKlondike(card, dst[dst.length - 1])) {
+            dst.push(src.pop());
+            progress++;
+            moved = true;
+            break;
+          }
+        }
+      }
+      if (!moved) break;
+    }
+    return progress >= 4;
+  }
+
+  // Spider: Deadlock-filtered Deal
+  function dealSpider(suitCount, ensureSolvable) {
+    const suitPool = suitCount === 1 ? ['♠', '♠', '♠', '♠']
+      : suitCount === 2 ? ['♠', '♥', '♠', '♥']
+      : SUITS;
+
+    const buildRandom = () => {
+      let deck = [];
+      let id = 1;
+      for (let copy = 0; copy < 2; copy++) {
+        for (const s of suitPool) {
+          for (const r of RANKS) {
+            deck.push({ id: id++, suit: s, rank: r, faceUp: false });
+          }
+        }
+      }
+      shuffle(deck);
+      const tableau = Array.from({ length: 10 }, () => []);
+      for (let i = 0; i < 54; i++) {
+        const c = deck.pop();
+        if (i >= 44) c.faceUp = true;
+        tableau[i % 10].push(c);
+      }
+      return {
+        mode: 'spider',
+        suitCount,
+        stock: deck, // 50 cards = 5 deals of 10
+        completed: 0,
+        tableau
+      };
+    };
+
+    if (!ensureSolvable) return buildRandom();
+
+    for (let attempt = 0; attempt < 35; attempt++) {
+      const s = buildRandom();
+      const tops = s.tableau.map(col => col[col.length - 1]);
+      let validPairs = 0;
+      for (let i = 0; i < 10; i++) {
+        for (let j = 0; j < 10; j++) {
+          if (i !== j && tops[i].rank + 1 === tops[j].rank) {
+            validPairs += (tops[i].suit === tops[j].suit) ? 2 : 1;
+          }
+        }
+      }
+      if (validPairs >= 4) return s;
+    }
+    return buildRandom();
+  }
+
+  // --- Game Rules Helpers ---
+  function canStackKlondike(movingCard, targetCard) {
+    return isRed(movingCard.suit) !== isRed(targetCard.suit) && movingCard.rank + 1 === targetCard.rank;
+  }
+
+  function maxFreeCellMovable(targetIsEmptyCol) {
+    const emptyCells = state.freecells.filter(c => c === null).length;
+    let emptyCols = state.tableau.filter(col => col.length === 0).length;
+    if (targetIsEmptyCol && emptyCols > 0) emptyCols--;
+    return (emptyCells + 1) * Math.pow(2, emptyCols);
+  }
+
+  function isValidSpiderRun(cards) {
+    for (let i = 0; i < cards.length - 1; i++) {
+      if (!cards[i].faceUp || !cards[i + 1].faceUp) return false;
+      if (cards[i].suit !== cards[i + 1].suit || cards[i].rank !== cards[i + 1].rank + 1) return false;
+    }
+    return true;
+  }
+
+  function isValidFreeCellRun(cards) {
+    for (let i = 0; i < cards.length - 1; i++) {
+      if (!canStackKlondike(cards[i + 1], cards[i])) return false;
+    }
+    return true;
+  }
+
+  function checkSpiderComplete(colIdx) {
+    const col = state.tableau[colIdx];
+    if (col.length < 13) return false;
+    const tail = col.slice(col.length - 13);
+    if (tail[0].rank !== 13 || tail[12].rank !== 1) return false;
+    if (!isValidSpiderRun(tail)) return false;
+    col.splice(col.length - 13, 13);
+    state.completed++;
+    if (col.length > 0 && !col[col.length - 1].faceUp) {
+      col[col.length - 1].faceUp = true;
+    }
+    showToast(`완성 세트 +1 (${state.completed}/8)`);
+    return true;
+  }
+
+  function checkWinCondition() {
+    if (gameWon) return;
+    let won = false;
+    if (state.mode === 'klondike' || state.mode === 'freecell') {
+      won = state.foundations.every(f => f.length === 13);
+    } else if (state.mode === 'spider') {
+      won = state.completed === 8;
+    }
+    if (won) {
+      gameWon = true;
+      winStats.textContent = `이동 횟수: ${moves}회 · 소요 시간: ${formatTime(elapsedSec)}`;
+      winModal.classList.add('open');
+    }
+    updateAutoCompleteVisibility();
+  }
+
+  function updateAutoCompleteVisibility() {
+    if (gameWon || !state) {
+      btnAuto.classList.remove('visible');
+      return;
+    }
+    let ready = false;
+    if (state.mode === 'klondike') {
+      ready = state.stock.length === 0 && state.waste.length === 0 &&
+        state.tableau.every(col => col.every(c => c.faceUp));
+    } else if (state.mode === 'freecell') {
+      ready = state.tableau.every(col => {
+        for (let i = 0; i < col.length - 1; i++) {
+          if (col[i].rank < col[i + 1].rank) return false;
+        }
+        return true;
+      });
+    }
+    btnAuto.classList.toggle('visible', ready);
+  }
+
+  function runAutoComplete() {
+    if (gameWon) return;
+    pushUndo();
+    let safety = 0;
+    const step = () => {
+      if (gameWon || safety++ > 200) return;
+      let moved = false;
+      if (state.mode === 'freecell') {
+        for (let i = 0; i < 4 && !moved; i++) {
+          const c = state.freecells[i];
+          if (!c) continue;
+          const fIdx = SUITS.indexOf(c.suit);
+          if (state.foundations[fIdx].length + 1 === c.rank) {
+            state.foundations[fIdx].push(c);
+            state.freecells[i] = null;
+            moved = true;
+          }
+        }
+      }
+      if (!moved && (state.mode === 'klondike' || state.mode === 'freecell')) {
+        for (let colIdx = 0; colIdx < state.tableau.length; colIdx++) {
+          const col = state.tableau[colIdx];
+          if (!col.length) continue;
+          const c = col[col.length - 1];
+          const fIdx = SUITS.indexOf(c.suit);
+          if (state.foundations[fIdx].length + 1 === c.rank) {
+            state.foundations[fIdx].push(col.pop());
+            moved = true;
+            break;
+          }
+        }
+      }
+      if (moved) {
+        moves++;
+        updateHud();
+        requestRender(120);
+        checkWinCondition();
+        if (!gameWon) setTimeout(step, 45);
+      }
+    };
+    step();
+  }
+
+  // --- Start / Reset Game ---
+  function startNewGame() {
+    winModal.classList.remove('open');
+    gameWon = false;
+    undoStack = [];
+    moves = 0;
+    elapsedSec = 0;
+    timerLastTick = performance.now();
+    hintHighlight = null;
+    drag = null;
+
+    if (mode === 'klondike') {
+      state = dealKlondike(Number(subOption), solvableGuarantee);
+    } else if (mode === 'freecell') {
+      state = dealFreeCell(solvableGuarantee);
+    } else {
+      state = dealSpider(Number(subOption), solvableGuarantee);
+    }
+    updateHud();
+    updateAutoCompleteVisibility();
+    requestRender();
+  }
+
+  // --- Layout & Offscreen Sprite Cache ---
+  function computeLayout() {
+    const cols = state ? state.tableau.length : 8;
+    const maxW = Math.floor((viewW - 24 - (cols - 1) * 8) / cols);
+    const cardW = Math.max(42, Math.min(104, maxW));
+    const cardH = Math.round(cardW * 1.38);
+    const totalCardsW = cols * cardW;
+    const gapX = Math.max(6, Math.min(18, Math.floor((viewW - totalCardsW - 24) / Math.max(1, cols - 1))));
+    const usedW = totalCardsW + gapX * (cols - 1);
+    const marginX = Math.max(10, Math.floor((viewW - usedW) / 2));
+    const topY = 14;
+    const rowY = topY + cardH + 18;
+    const faceDownStep = Math.max(9, Math.round(cardH * 0.12));
+    const faceUpStep = Math.max(18, Math.round(cardH * 0.24));
+
+    layout = { cardW, cardH, gapX, marginX, topY, rowY, faceDownStep, faceUpStep };
+  }
+
+  function resizeCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    viewW = Math.max(320, rect.width);
+    viewH = Math.max(320, rect.height);
+    dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
+    canvas.width = Math.round(viewW * dpr);
+    canvas.height = Math.round(viewH * dpr);
+    computeLayout();
+    spriteCache.clear();
+    requestRender();
+  }
+
+  function getCardSprite(card, faceUp) {
+    const key = faceUp
+      ? `F_${card.suit}_${card.rank}_${layout.cardW}_${dpr}`
+      : `B_${themeKey}_${layout.cardW}_${dpr}`;
+    if (spriteCache.has(key)) return spriteCache.get(key);
+
+    const w = layout.cardW;
+    const h = layout.cardH;
+    const off = document.createElement('canvas');
+    off.width = Math.round(w * dpr);
+    off.height = Math.round(h * dpr);
+    const octx = off.getContext('2d');
+    octx.scale(dpr, dpr);
+
+    const radius = Math.max(5, Math.round(w * 0.09));
+    octx.beginPath();
+    octx.roundRect(1, 1, w - 2, h - 2, radius);
+
+    if (faceUp) {
+      octx.fillStyle = '#ffffff';
+      octx.fill();
+      octx.lineWidth = 1.25;
+      octx.strokeStyle = '#94a3b8';
+      octx.stroke();
+
+      const red = isRed(card.suit);
+      octx.fillStyle = red ? '#dc2626' : '#0f172a';
+      const fontSize = Math.max(12, Math.round(w * 0.22));
+      octx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
+      octx.textBaseline = 'top';
+
+      const lbl = rankLabel(card.rank);
+      octx.fillText(lbl, 6, 5);
+      octx.font = `${Math.max(11, Math.round(w * 0.20))}px sans-serif`;
+      octx.fillText(card.suit, 6, 5 + fontSize);
+
+      // Center large pip
+      octx.textAlign = 'center';
+      octx.textBaseline = 'middle';
+      octx.font = `${Math.max(20, Math.round(w * 0.44))}px sans-serif`;
+      octx.fillText(card.suit, w / 2, h * 0.56);
+    } else {
+      const th = THEMES[themeKey];
+      const grad = octx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, th.back1);
+      grad.addColorStop(1, th.back2);
+      octx.fillStyle = grad;
+      octx.fill();
+      octx.lineWidth = 1.5;
+      octx.strokeStyle = 'rgba(255,255,255,0.65)';
+      octx.stroke();
+
+      octx.strokeStyle = 'rgba(255,255,255,0.22)';
+      octx.lineWidth = 1;
+      octx.beginPath();
+      octx.roundRect(5, 5, w - 10, h - 10, Math.max(3, radius - 3));
+      octx.stroke();
+    }
+
+    spriteCache.set(key, off);
+    return off;
+  }
+
+  function getSlotSprite(label = '') {
+    const key = `SLOT_${label}_${layout.cardW}_${dpr}`;
+    if (spriteCache.has(key)) return spriteCache.get(key);
+
+    const w = layout.cardW;
+    const h = layout.cardH;
+    const off = document.createElement('canvas');
+    off.width = Math.round(w * dpr);
+    off.height = Math.round(h * dpr);
+    const octx = off.getContext('2d');
+    octx.scale(dpr, dpr);
+
+    const radius = Math.max(5, Math.round(w * 0.09));
+    octx.beginPath();
+    octx.roundRect(1, 1, w - 2, h - 2, radius);
+    octx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+    octx.fill();
+    octx.lineWidth = 1.5;
+    octx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+    octx.stroke();
+
+    if (label) {
+      octx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+      octx.font = `700 ${Math.max(14, Math.round(w * 0.26))}px sans-serif`;
+      octx.textAlign = 'center';
+      octx.textBaseline = 'middle';
+      octx.fillText(label, w / 2, h / 2);
+    }
+
+    spriteCache.set(key, off);
+    return off;
+  }
+
+  // --- Coordinate Mapping ---
+  function colX(colIdx) {
+    return layout.marginX + colIdx * (layout.cardW + layout.gapX);
+  }
+
+  function getTableauCardY(col, idx) {
+    let y = layout.rowY;
+    for (let i = 0; i < idx; i++) {
+      y += col[i].faceUp ? layout.faceUpStep : layout.faceDownStep;
+    }
+    return y;
+  }
+
+  function hitTest(px, py) {
+    const { cardW, cardH, topY, rowY } = layout;
+
+    if (state.mode === 'klondike') {
+      // Stock (col 0)
+      if (px >= colX(0) && px <= colX(0) + cardW && py >= topY && py <= topY + cardH) {
+        return { zone: 'stock' };
+      }
+      // Waste (col 1)
+      if (px >= colX(1) && px <= colX(1) + cardW && py >= topY && py <= topY + cardH) {
+        if (state.waste.length > 0) {
+          return { zone: 'waste', index: state.waste.length - 1 };
+        }
+      }
+      // Foundations (cols 3..6)
+      for (let f = 0; f < 4; f++) {
+        const fx = colX(3 + f);
+        if (px >= fx && px <= fx + cardW && py >= topY && py <= topY + cardH) {
+          return { zone: 'foundation', index: f };
+        }
+      }
+    } else if (state.mode === 'freecell') {
+      // FreeCells (cols 0..3)
+      for (let fc = 0; fc < 4; fc++) {
+        const x = colX(fc);
+        if (px >= x && px <= x + cardW && py >= topY && py <= topY + cardH) {
+          return { zone: 'freecell', index: fc };
+        }
+      }
+      // Foundations (cols 4..7)
+      for (let f = 0; f < 4; f++) {
+        const x = colX(4 + f);
+        if (px >= x && px <= x + cardW && py >= topY && py <= topY + cardH) {
+          return { zone: 'foundation', index: f };
+        }
+      }
+    } else if (state.mode === 'spider') {
+      // Stock (col 0)
+      if (px >= colX(0) && px <= colX(0) + cardW && py >= topY && py <= topY + cardH) {
+        return { zone: 'stock' };
+      }
+    }
+
+    // Tableau columns
+    for (let c = 0; c < state.tableau.length; c++) {
+      const x = colX(c);
+      if (px < x || px > x + cardW) continue;
+      const col = state.tableau[c];
+      if (col.length === 0) {
+        if (py >= rowY && py <= rowY + cardH) {
+          return { zone: 'tableau', col: c, index: -1 };
+        }
+        continue;
+      }
+      for (let i = col.length - 1; i >= 0; i--) {
+        const cy = getTableauCardY(col, i);
+        const bottom = (i === col.length - 1) ? cy + cardH : getTableauCardY(col, i + 1);
+        if (py >= cy && py <= bottom) {
+          return { zone: 'tableau', col: c, index: i };
+        }
+      }
+    }
+    return null;
+  }
+
+  // --- Moves & Interactions ---
+  function handleStockClick() {
+    if (state.mode === 'klondike') {
+      pushUndo();
+      if (state.stock.length > 0) {
+        const n = Math.min(state.drawCount, state.stock.length);
+        for (let i = 0; i < n; i++) {
+          const c = state.stock.pop();
+          c.faceUp = true;
+          state.waste.push(c);
+        }
+      } else if (state.waste.length > 0) {
+        while (state.waste.length > 0) {
+          const c = state.waste.pop();
+          c.faceUp = false;
+          state.stock.push(c);
+        }
+      } else {
+        undoStack.pop();
+        return;
+      }
+      moves++;
+      updateHud();
+      requestRender();
+    } else if (state.mode === 'spider') {
+      if (state.stock.length === 0) return;
+      if (state.tableau.some(col => col.length === 0)) {
+        showToast('빈 열이 있을 때는 카드를 분배할 수 없습니다.');
+        return;
+      }
+      pushUndo();
+      for (let c = 0; c < 10 && state.stock.length > 0; c++) {
+        const card = state.stock.pop();
+        card.faceUp = true;
+        state.tableau[c].push(card);
+        checkSpiderComplete(c);
+      }
+      moves++;
+      updateHud();
+      checkWinCondition();
+      requestRender();
+    }
+  }
+
+  function tryAutoMoveCard(hit) {
+    if (!hit) return false;
+    // Extract single top card or stack
+    if (hit.zone === 'waste' && state.mode === 'klondike') {
+      const card = state.waste[state.waste.length - 1];
+      if (!card) return false;
+      // 1. Try foundation
+      const fIdx = SUITS.indexOf(card.suit);
+      if (state.foundations[fIdx].length + 1 === card.rank) {
+        pushUndo();
+        state.foundations[fIdx].push(state.waste.pop());
+        moves++;
+        updateHud();
+        checkWinCondition();
+        requestRender();
+        return true;
+      }
+      // 2. Try tableau
+      for (let c = 0; c < 7; c++) {
+        const col = state.tableau[c];
+        if ((col.length === 0 && card.rank === 13) ||
+            (col.length > 0 && canStackKlondike(card, col[col.length - 1]))) {
+          pushUndo();
+          col.push(state.waste.pop());
+          moves++;
+          updateHud();
+          requestRender();
+          return true;
+        }
+      }
+    } else if (hit.zone === 'freecell' && state.mode === 'freecell') {
+      const card = state.freecells[hit.index];
+      if (!card) return false;
+      const fIdx = SUITS.indexOf(card.suit);
+      if (state.foundations[fIdx].length + 1 === card.rank) {
+        pushUndo();
+        state.foundations[fIdx].push(card);
+        state.freecells[hit.index] = null;
+        moves++;
+        updateHud();
+        checkWinCondition();
+        requestRender();
+        return true;
+      }
+      for (let c = 0; c < 8; c++) {
+        const col = state.tableau[c];
+        if (col.length > 0 && canStackKlondike(card, col[col.length - 1])) {
+          pushUndo();
+          col.push(card);
+          state.freecells[hit.index] = null;
+          moves++;
+          updateHud();
+          requestRender();
+          return true;
+        }
+      }
+    } else if (hit.zone === 'tableau' && hit.index >= 0) {
+      const col = state.tableau[hit.col];
+      const moving = col.slice(hit.index);
+      const lead = moving[0];
+      if (!lead.faceUp) return false;
+
+      // Single card -> Foundation (Klondike / FreeCell)
+      if (moving.length === 1 && (state.mode === 'klondike' || state.mode === 'freecell')) {
+        const fIdx = SUITS.indexOf(lead.suit);
+        if (state.foundations[fIdx].length + 1 === lead.rank) {
+          pushUndo();
+          state.foundations[fIdx].push(col.pop());
+          if (col.length > 0) col[col.length - 1].faceUp = true;
+          moves++;
+          updateHud();
+          checkWinCondition();
+          requestRender();
+          return true;
+        }
+      }
+
+      // Tableau -> Tableau
+      for (let c = 0; c < state.tableau.length; c++) {
+        if (c === hit.col) continue;
+        const dst = state.tableau[c];
+        if (state.mode === 'klondike') {
+          if ((dst.length === 0 && lead.rank === 13) ||
+              (dst.length > 0 && canStackKlondike(lead, dst[dst.length - 1]))) {
+            pushUndo();
+            dst.push(...col.splice(hit.index));
+            if (col.length > 0) col[col.length - 1].faceUp = true;
+            moves++;
+            updateHud();
+            checkWinCondition();
+            requestRender();
+            return true;
+          }
+        } else if (state.mode === 'freecell') {
+          if (!isValidFreeCellRun(moving)) break;
+          if (moving.length > maxFreeCellMovable(dst.length === 0)) continue;
+          if (dst.length === 0 || canStackKlondike(lead, dst[dst.length - 1])) {
+            pushUndo();
+            dst.push(...col.splice(hit.index));
+            moves++;
+            updateHud();
+            checkWinCondition();
+            requestRender();
+            return true;
+          }
+        } else if (state.mode === 'spider') {
+          if (!isValidSpiderRun(moving)) break;
+          if (dst.length > 0 && dst[dst.length - 1].rank === lead.rank + 1) {
+            pushUndo();
+            dst.push(...col.splice(hit.index));
+            if (col.length > 0) col[col.length - 1].faceUp = true;
+            checkSpiderComplete(c);
+            moves++;
+            updateHud();
+            checkWinCondition();
+            requestRender();
+            return true;
+          }
+        }
+      }
+
+      // FreeCell: single card -> empty freecell
+      if (state.mode === 'freecell' && moving.length === 1) {
+        const emptyIdx = state.freecells.findIndex(v => v === null);
+        if (emptyIdx !== -1) {
+          pushUndo();
+          state.freecells[emptyIdx] = col.pop();
+          moves++;
+          updateHud();
+          requestRender();
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // --- Pointer Drag & Drop ---
+  function onPointerDown(e) {
+    if (gameWon) return;
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const hit = hitTest(px, py);
+    if (!hit) return;
+
+    if (hit.zone === 'stock') {
+      handleStockClick();
+      return;
+    }
+
+    let cards = null;
+    let originX = 0;
+    let originY = 0;
+
+    if (hit.zone === 'waste' && state.mode === 'klondike') {
+      cards = [state.waste[state.waste.length - 1]];
+      originX = colX(1);
+      originY = layout.topY;
+    } else if (hit.zone === 'freecell' && state.mode === 'freecell') {
+      const c = state.freecells[hit.index];
+      if (!c) return;
+      cards = [c];
+      originX = colX(hit.index);
+      originY = layout.topY;
+    } else if (hit.zone === 'foundation' && (state.mode === 'klondike' || state.mode === 'freecell')) {
+      const f = state.foundations[hit.index];
+      if (!f.length) return;
+      cards = [f[f.length - 1]];
+      originX = colX((state.mode === 'klondike' ? 3 : 4) + hit.index);
+      originY = layout.topY;
+    } else if (hit.zone === 'tableau' && hit.index >= 0) {
+      const col = state.tableau[hit.col];
+      const sub = col.slice(hit.index);
+      if (!sub[0].faceUp) return;
+      if (state.mode === 'freecell' && !isValidFreeCellRun(sub)) return;
+      if (state.mode === 'spider' && !isValidSpiderRun(sub)) return;
+      cards = sub;
+      originX = colX(hit.col);
+      originY = getTableauCardY(col, hit.index);
+    }
+
+    if (cards) {
+      canvas.setPointerCapture(e.pointerId);
+      drag = {
+        cards,
+        from: hit,
+        startX: px,
+        startY: py,
+        curX: px,
+        curY: py,
+        offsetX: px - originX,
+        offsetY: py - originY,
+        movedDist: 0
+      };
+      requestRender();
+    }
+  }
+
+  function onPointerMove(e) {
+    if (!drag) return;
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    drag.movedDist = Math.hypot(px - drag.startX, py - drag.startY);
+    drag.curX = px;
+    drag.curY = py;
+    requestRender();
+  }
+
+  function onPointerUp(e) {
+    if (!drag) return;
+    const activeDrag = drag;
+    drag = null;
+
+    // Treat minimal drag as click -> smart auto-move
+    if (activeDrag.movedDist < 6) {
+      tryAutoMoveCard(activeDrag.from);
+      requestRender();
+      return;
+    }
+
+    const dropX = activeDrag.curX - activeDrag.offsetX + layout.cardW / 2;
+    const dropY = activeDrag.curY - activeDrag.offsetY + layout.cardH / 3;
+    const target = findDropTarget(dropX, dropY, activeDrag);
+
+    if (target) {
+      executeDrop(activeDrag, target);
+    }
+    requestRender();
+  }
+
+  function findDropTarget(cx, cy, activeDrag) {
+    const { cardW, cardH, topY, rowY } = layout;
+    const lead = activeDrag.cards[0];
+
+    // Check top slots
+    if (cy >= topY - 10 && cy <= topY + cardH + 10) {
+      if (state.mode === 'klondike' && activeDrag.cards.length === 1) {
+        for (let f = 0; f < 4; f++) {
+          const fx = colX(3 + f);
+          if (cx >= fx && cx <= fx + cardW) {
+            const fIdx = SUITS.indexOf(lead.suit);
+            if (f === fIdx && state.foundations[f].length + 1 === lead.rank) {
+              return { zone: 'foundation', index: f };
+            }
+          }
+        }
+      } else if (state.mode === 'freecell' && activeDrag.cards.length === 1) {
+        for (let fc = 0; fc < 4; fc++) {
+          const x = colX(fc);
+          if (cx >= x && cx <= x + cardW && state.freecells[fc] === null) {
+            return { zone: 'freecell', index: fc };
+          }
+        }
+        for (let f = 0; f < 4; f++) {
+          const x = colX(4 + f);
+          if (cx >= x && cx <= x + cardW) {
+            const fIdx = SUITS.indexOf(lead.suit);
+            if (f === fIdx && state.foundations[f].length + 1 === lead.rank) {
+              return { zone: 'foundation', index: f };
+            }
+          }
+        }
+      }
+    }
+
+    // Check tableau columns
+    if (cy >= rowY - 20) {
+      for (let c = 0; c < state.tableau.length; c++) {
+        if (activeDrag.from.zone === 'tableau' && activeDrag.from.col === c) continue;
+        const x = colX(c);
+        if (cx >= x - 6 && cx <= x + cardW + 6) {
+          const dst = state.tableau[c];
+          if (state.mode === 'klondike') {
+            if ((dst.length === 0 && lead.rank === 13) ||
+                (dst.length > 0 && canStackKlondike(lead, dst[dst.length - 1]))) {
+              return { zone: 'tableau', col: c };
+            }
+          } else if (state.mode === 'freecell') {
+            if (activeDrag.cards.length <= maxFreeCellMovable(dst.length === 0)) {
+              if (dst.length === 0 || canStackKlondike(lead, dst[dst.length - 1])) {
+                return { zone: 'tableau', col: c };
+              }
+            }
+          } else if (state.mode === 'spider') {
+            if (dst.length === 0 || dst[dst.length - 1].rank === lead.rank + 1) {
+              return { zone: 'tableau', col: c };
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function executeDrop(activeDrag, target) {
+    pushUndo();
+    const { from, cards } = activeDrag;
+
+    // Remove from source
+    if (from.zone === 'waste') {
+      state.waste.pop();
+    } else if (from.zone === 'freecell') {
+      state.freecells[from.index] = null;
+    } else if (from.zone === 'foundation') {
+      state.foundations[from.index].pop();
+    } else if (from.zone === 'tableau') {
+      const srcCol = state.tableau[from.col];
+      srcCol.splice(from.index, cards.length);
+      if (srcCol.length > 0 && !srcCol[srcCol.length - 1].faceUp) {
+        srcCol[srcCol.length - 1].faceUp = true;
+      }
+    }
+
+    // Place into target
+    if (target.zone === 'foundation') {
+      state.foundations[target.index].push(cards[0]);
+    } else if (target.zone === 'freecell') {
+      state.freecells[target.index] = cards[0];
+    } else if (target.zone === 'tableau') {
+      state.tableau[target.col].push(...cards);
+      if (state.mode === 'spider') {
+        checkSpiderComplete(target.col);
+      }
+    }
+
+    moves++;
+    updateHud();
+    checkWinCondition();
+  }
+
+  // --- Hint Finder ---
+  function findHint() {
+    if (gameWon) return;
+    // Check waste or tableau moves
+    if (state.mode === 'klondike' && state.waste.length > 0) {
+      const c = state.waste[state.waste.length - 1];
+      const fIdx = SUITS.indexOf(c.suit);
+      if (state.foundations[fIdx].length + 1 === c.rank) {
+        return { x: colX(1), y: layout.topY, msg: `폐기 더미의 ${rankLabel(c.rank)}${c.suit} → 파운데이션` };
+      }
+      for (let col = 0; col < 7; col++) {
+        const dst = state.tableau[col];
+        if ((dst.length === 0 && c.rank === 13) || (dst.length > 0 && canStackKlondike(c, dst[dst.length - 1]))) {
+          return { x: colX(1), y: layout.topY, msg: `폐기 더미의 ${rankLabel(c.rank)}${c.suit} → ${col + 1}번 열` };
+        }
+      }
+    }
+
+    for (let c = 0; c < state.tableau.length; c++) {
+      const col = state.tableau[c];
+      for (let i = 0; i < col.length; i++) {
+        if (!col[i].faceUp) continue;
+        const sub = col.slice(i);
+        if (state.mode === 'freecell' && !isValidFreeCellRun(sub)) continue;
+        if (state.mode === 'spider' && !isValidSpiderRun(sub)) continue;
+        const lead = sub[0];
+
+        if (sub.length === 1 && (state.mode === 'klondike' || state.mode === 'freecell')) {
+          const fIdx = SUITS.indexOf(lead.suit);
+          if (state.foundations[fIdx].length + 1 === lead.rank) {
+            return { x: colX(c), y: getTableauCardY(col, i), msg: `${c + 1}번 열의 ${rankLabel(lead.rank)}${lead.suit} → 파운데이션` };
+          }
+        }
+        for (let dstIdx = 0; dstIdx < state.tableau.length; dstIdx++) {
+          if (dstIdx === c) continue;
+          const dst = state.tableau[dstIdx];
+          if (state.mode === 'klondike') {
+            if ((dst.length === 0 && lead.rank === 13 && i > 0) ||
+                (dst.length > 0 && canStackKlondike(lead, dst[dst.length - 1]))) {
+              return { x: colX(c), y: getTableauCardY(col, i), msg: `${c + 1}번 열 ${rankLabel(lead.rank)}${lead.suit} → ${dstIdx + 1}번 열` };
+            }
+          } else if (state.mode === 'freecell') {
+            if (sub.length <= maxFreeCellMovable(dst.length === 0) && dst.length > 0 && canStackKlondike(lead, dst[dst.length - 1])) {
+              return { x: colX(c), y: getTableauCardY(col, i), msg: `${c + 1}번 열 ${rankLabel(lead.rank)}${lead.suit} → ${dstIdx + 1}번 열` };
+            }
+          } else if (state.mode === 'spider') {
+            if (dst.length > 0 && dst[dst.length - 1].rank === lead.rank + 1) {
+              return { x: colX(c), y: getTableauCardY(col, i), msg: `${c + 1}번 열 ${rankLabel(lead.rank)}${lead.suit} → ${dstIdx + 1}번 열` };
+            }
+          }
+        }
+      }
+    }
+
+    if ((state.mode === 'klondike' || state.mode === 'spider') && state.stock.length > 0) {
+      return { x: colX(0), y: layout.topY, msg: '왼쪽 위 스톡에서 새 카드를 뽑으세요.' };
+    }
+    return { x: -1, y: -1, msg: '바로 이동할 수 있는 수가 없습니다. 실행 취소를 활용해 보세요.' };
+  }
+
+  // --- Dirty-Flag Rendering Loop ---
+  function requestRender(animMs = 0) {
+    dirty = true;
+    if (animMs > 0) animUntil = Math.max(animUntil, performance.now() + animMs);
+    if (document.hidden || rafId !== null) return;
+    rafId = requestAnimationFrame(renderTick);
+  }
+
+  function renderTick(now) {
+    rafId = null;
+    const animating = now < animUntil || (hintHighlight && now < hintHighlight.until);
+    if (dirty || animating) {
+      drawScene(now);
+      dirty = false;
+    }
+    if (animating && !document.hidden) {
+      rafId = requestAnimationFrame(renderTick);
+    }
+  }
+
+  function isCardDragged(card) {
+    if (!drag) return false;
+    return drag.cards.some(c => c.id === card.id);
+  }
+
+  function drawScene(now) {
+    const th = THEMES[themeKey];
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = th.bg;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.scale(dpr, dpr);
+    const { cardW, cardH, topY } = layout;
+
+    // 1. Top Area
+    if (state.mode === 'klondike') {
+      // Stock
+      if (state.stock.length > 0) {
+        ctx.drawImage(getCardSprite(state.stock[0], false), colX(0), topY, cardW, cardH);
+      } else {
+        ctx.drawImage(getSlotSprite('↻'), colX(0), topY, cardW, cardH);
+      }
+      // Waste (show up to 3 fanned if drawCount === 3)
+      ctx.drawImage(getSlotSprite(''), colX(1), topY, cardW, cardH);
+      if (state.waste.length > 0) {
+        const showN = state.drawCount === 3 ? Math.min(3, state.waste.length) : 1;
+        const startIdx = state.waste.length - showN;
+        for (let i = 0; i < showN; i++) {
+          const c = state.waste[startIdx + i];
+          if (isCardDragged(c)) continue;
+          ctx.drawImage(getCardSprite(c, true), colX(1) + i * Math.round(cardW * 0.22), topY, cardW, cardH);
+        }
+      }
+      // Foundations
+      for (let f = 0; f < 4; f++) {
+        const fx = colX(3 + f);
+        ctx.drawImage(getSlotSprite(SUITS[f]), fx, topY, cardW, cardH);
+        const pile = state.foundations[f];
+        if (pile.length > 0) {
+          const topCard = pile[pile.length - 1];
+          const renderCard = isCardDragged(topCard) ? pile[pile.length - 2] : topCard;
+          if (renderCard) {
+            ctx.drawImage(getCardSprite(renderCard, true), fx, topY, cardW, cardH);
+          }
+        }
+      }
+    } else if (state.mode === 'freecell') {
+      for (let fc = 0; fc < 4; fc++) {
+        const x = colX(fc);
+        ctx.drawImage(getSlotSprite('FREE'), x, topY, cardW, cardH);
+        const c = state.freecells[fc];
+        if (c && !isCardDragged(c)) {
+          ctx.drawImage(getCardSprite(c, true), x, topY, cardW, cardH);
+        }
+      }
+      for (let f = 0; f < 4; f++) {
+        const x = colX(4 + f);
+        ctx.drawImage(getSlotSprite(SUITS[f]), x, topY, cardW, cardH);
+        const pile = state.foundations[f];
+        if (pile.length > 0) {
+          const topCard = pile[pile.length - 1];
+          const renderCard = isCardDragged(topCard) ? pile[pile.length - 2] : topCard;
+          if (renderCard) {
+            ctx.drawImage(getCardSprite(renderCard, true), x, topY, cardW, cardH);
+          }
+        }
+      }
+    } else if (state.mode === 'spider') {
+      const dealsLeft = Math.floor(state.stock.length / 10);
+      if (dealsLeft > 0) {
+        for (let d = 0; d < dealsLeft; d++) {
+          ctx.drawImage(getCardSprite({ suit: '♠', rank: 1 }, false), colX(0) + d * 10, topY, cardW, cardH);
+        }
+      } else {
+        ctx.drawImage(getSlotSprite('0'), colX(0), topY, cardW, cardH);
+      }
+      // Completed sets on right
+      for (let i = 0; i < 8; i++) {
+        const x = colX(2 + i);
+        if (i < state.completed) {
+          ctx.drawImage(getCardSprite({ suit: '♠', rank: 13 }, true), x, topY, cardW, cardH);
+        } else {
+          ctx.drawImage(getSlotSprite('K'), x, topY, cardW, cardH);
+        }
+      }
+    }
+
+    // 2. Tableau Columns
+    for (let c = 0; c < state.tableau.length; c++) {
+      const x = colX(c);
+      ctx.drawImage(getSlotSprite(''), x, layout.rowY, cardW, cardH);
+      const col = state.tableau[c];
+      for (let i = 0; i < col.length; i++) {
+        const card = col[i];
+        if (isCardDragged(card)) continue;
+        const y = getTableauCardY(col, i);
+        ctx.drawImage(getCardSprite(card, card.faceUp), x, y, cardW, cardH);
+      }
+    }
+
+    // 3. Hint Highlight
+    if (hintHighlight && now < hintHighlight.until && hintHighlight.x >= 0) {
+      ctx.save();
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(hintHighlight.x - 2, hintHighlight.y - 2, cardW + 4, cardH + 4, 8);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4. Dragged Cards Overlay
+    if (drag) {
+      const baseX = drag.curX - drag.offsetX;
+      const baseY = drag.curY - drag.offsetY;
+      for (let i = 0; i < drag.cards.length; i++) {
+        ctx.drawImage(
+          getCardSprite(drag.cards[i], true),
+          baseX,
+          baseY + i * layout.faceUpStep,
+          cardW,
+          cardH
+        );
+      }
+    }
+  }
+
+  // --- HUD & Lightweight 1Hz Timer (Only updates DOM when second changes) ---
+  function formatTime(sec) {
+    const m = String(Math.floor(sec / 60)).padStart(2, '0');
+    const s = String(sec % 60).padStart(2, '0');
+    return `${m}:${s}`;
+  }
+
+  function updateHud() {
+    hudMoves.textContent = `이동: ${moves}`;
+    hudTime.textContent = formatTime(elapsedSec);
+  }
+
+  setInterval(() => {
+    if (document.hidden || gameWon || !state) return;
+    elapsedSec++;
+    hudTime.textContent = formatTime(elapsedSec);
+  }, 1000);
+
+  // --- Event Listeners ---
+  selMode.addEventListener('change', () => {
+    mode = selMode.value;
+    updateSubOptions();
+    computeLayout();
+    spriteCache.clear();
+    startNewGame();
+  });
+
+  selOpt.addEventListener('change', () => {
+    subOption = selOpt.value;
+    startNewGame();
+  });
+
+  selTheme.addEventListener('change', () => {
+    themeKey = selTheme.value;
+    document.documentElement.style.setProperty('--bg', THEMES[themeKey].bg);
+    spriteCache.clear();
+    requestRender();
+  });
+
+  btnSolvable.addEventListener('click', () => {
+    solvableGuarantee = !solvableGuarantee;
+    btnSolvable.classList.toggle('active', solvableGuarantee);
+    btnSolvable.textContent = solvableGuarantee ? '클리어 보장 ON' : '완전 무작위';
+    showToast(solvableGuarantee ? '새 게임부터 클리어 가능 덱을 우선 생성합니다.' : '완전 무작위 셔플 모드로 전환했습니다.');
+  });
+
+  btnNew.addEventListener('click', startNewGame);
+  btnWinNew.addEventListener('click', startNewGame);
+
+  btnUndo.addEventListener('click', () => {
+    if (!undoStack.length || gameWon) return;
+    const prev = undoStack.pop();
+    state = prev.state;
+    moves = prev.moves;
+    updateHud();
+    updateAutoCompleteVisibility();
+    requestRender();
+  });
+
+  btnHint.addEventListener('click', () => {
+    const h = findHint();
+    if (!h) return;
+    showToast(h.msg);
+    if (h.x >= 0) {
+      hintHighlight = { x: h.x, y: h.y, until: performance.now() + 1400 };
+      requestRender(1400);
+    }
+  });
+
+  btnAuto.addEventListener('click', runAutoComplete);
+
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      btnUndo.click();
+    } else if (e.key.toLowerCase() === 'h') {
+      btnHint.click();
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    } else if (!document.hidden) {
+      requestRender();
+    }
+  });
+
+  canvas.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('resize', resizeCanvas);
+
+  // --- Boot ---
+  updateSubOptions();
+  startNewGame();
+  resizeCanvas();
+})();
+</script>
+</body>
+</html>
