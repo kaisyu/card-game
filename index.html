@@ -152,6 +152,9 @@
         <option value="klondike">솔리테어 (클론다이크)</option>
         <option value="freecell">프리셀</option>
         <option value="spider">스파이더</option>
+        <option value="yukon">유콘</option>
+        <option value="pyramid">피라미드</option>
+        <option value="tripeaks">트라이픽스</option>
       </select>
       <select id="sel-opt" aria-label="세부 옵션"></select>
       <button id="btn-solvable" class="active" title="해법이 존재하는 클리어 가능 덱 우선 생성">클리어 보장 ON</button>
@@ -648,6 +651,7 @@
 
   // --- Interaction State ---
   let drag = null; // { cards, from, startX, startY, curX, curY, offsetX, offsetY }
+  let selectedCard = null; // { zone: 'pyramid'|'waste', row, col, card } for Pyramid
   let cardAnims = []; // { card, fromX, fromY, toX, toY, startTime, duration }
   let hintHighlight = null; // { from, to, until }
   let toastTimer = null;
@@ -884,7 +888,177 @@
     return buildRandom();
   }
 
+  function dealYukon(ensureSolvable) {
+    const buildRandom = () => {
+      const deck = shuffle(makeDeck(SUITS));
+      const tableau = Array.from({ length: 7 }, () => []);
+      for (let c = 0; c < 7; c++) {
+        const downCount = c;
+        const upCount = c === 0 ? 1 : 5;
+        for (let i = 0; i < downCount; i++) {
+          const card = deck.pop();
+          card.faceUp = false;
+          tableau[c].push(card);
+        }
+        for (let i = 0; i < upCount; i++) {
+          const card = deck.pop();
+          card.faceUp = true;
+          tableau[c].push(card);
+        }
+      }
+      return {
+        mode: 'yukon',
+        tableau,
+        foundations: [[], [], [], []],
+        stock: [],
+        waste: []
+      };
+    };
+
+    if (!ensureSolvable) return buildRandom();
+
+    for (let attempt = 0; attempt < 35; attempt++) {
+      const s = buildRandom();
+      let openMoves = 0;
+      for (let c = 0; c < 7; c++) {
+        const col = s.tableau[c];
+        const top = col[col.length - 1];
+        if (top.rank === 1) openMoves += 2;
+        for (let i = 0; i < col.length; i++) {
+          if (!col[i].faceUp) continue;
+          for (let dst = 0; dst < 7; dst++) {
+            if (dst === c) continue;
+            const dstTop = s.tableau[dst][s.tableau[dst].length - 1];
+            if (isRed(col[i].suit) !== isRed(dstTop.suit) && col[i].rank + 1 === dstTop.rank) {
+              openMoves++;
+            }
+          }
+        }
+      }
+      if (openMoves >= 4) return s;
+    }
+    return buildRandom();
+  }
+
+  function dealPyramid(ensureSolvable) {
+    const buildRandom = () => {
+      const deck = shuffle(makeDeck(SUITS));
+      const pyramid = [];
+      for (let r = 0; r < 7; r++) {
+        const row = [];
+        for (let c = 0; c <= r; c++) {
+          const card = deck.pop();
+          card.faceUp = true;
+          row.push(card);
+        }
+        pyramid.push(row);
+      }
+      return {
+        mode: 'pyramid',
+        pyramid,
+        tableau: [],
+        stock: deck,
+        waste: [],
+        removed: 0
+      };
+    };
+
+    if (!ensureSolvable) return buildRandom();
+
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const s = buildRandom();
+      const exposed = s.pyramid[6];
+      let pairs = 0;
+      for (let i = 0; i < exposed.length; i++) {
+        if (exposed[i].rank === 13) pairs++;
+        for (let j = i + 1; j < exposed.length; j++) {
+          if (exposed[i].rank + exposed[j].rank === 13) pairs++;
+        }
+      }
+      if (pairs >= 2) return s;
+    }
+    return buildRandom();
+  }
+
+  function dealTriPeaks(ensureSolvable) {
+    // 4 rows:
+    // row 0: 3 peaks at col indices [0, 3, 6] mapped to 10-col grid offsets
+    // row 1: 6 cards, row 2: 9 cards, row 3: 10 cards
+    const buildRandom = () => {
+      const deck = shuffle(makeDeck(SUITS));
+      const rowSizes = [3, 6, 9, 10];
+      const peaks = rowSizes.map((len, r) => {
+        const row = [];
+        for (let c = 0; c < len; c++) {
+          const card = deck.pop();
+          card.faceUp = r === 3;
+          row.push(card);
+        }
+        return row;
+      });
+      const firstWaste = deck.pop();
+      firstWaste.faceUp = true;
+      return {
+        mode: 'tripeaks',
+        peaks,
+        tableau: [],
+        stock: deck,
+        waste: [firstWaste],
+        combo: 0
+      };
+    };
+
+    if (!ensureSolvable) return buildRandom();
+
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const s = buildRandom();
+      const wRank = s.waste[0].rank;
+      const matches = s.peaks[3].filter(c => {
+        const d = Math.abs(c.rank - wRank);
+        return d === 1 || d === 12;
+      }).length;
+      if (matches >= 2) return s;
+    }
+    return buildRandom();
+  }
+
   // --- Game Rules Helpers ---
+  function isPyramidExposed(r, c) {
+    if (r === 6) return true;
+    return state.pyramid[r + 1][c] === null && state.pyramid[r + 1][c + 1] === null;
+  }
+
+  function getTriPeaksChildren(r, c) {
+    if (r === 3) return [];
+    if (r === 0) return [c * 2, c * 2 + 1];
+    if (r === 1) {
+      const peak = Math.floor(c / 2);
+      const local = c % 2;
+      const start = peak * 3 + local;
+      return [start, start + 1];
+    }
+    // r === 2 -> row 3 has 10 cards: card c covers (c, c+1)
+    return [c, c + 1];
+  }
+
+  function updateTriPeaksVisibility() {
+    if (!state || state.mode !== 'tripeaks') return;
+    for (let r = 2; r >= 0; r--) {
+      for (let c = 0; c < state.peaks[r].length; c++) {
+        const card = state.peaks[r][c];
+        if (!card || card.faceUp) continue;
+        const [c1, c2] = getTriPeaksChildren(r, c);
+        if (state.peaks[r + 1][c1] === null && state.peaks[r + 1][c2] === null) {
+          card.faceUp = true;
+        }
+      }
+    }
+  }
+
+  function isTriPeaksAdjacent(r1, r2) {
+    const d = Math.abs(r1 - r2);
+    return d === 1 || d === 12;
+  }
   function canStackKlondike(movingCard, targetCard) {
     return isRed(movingCard.suit) !== isRed(targetCard.suit) && movingCard.rank + 1 === targetCard.rank;
   }
@@ -930,10 +1104,14 @@
   function checkWinCondition() {
     if (gameWon) return;
     let won = false;
-    if (state.mode === 'klondike' || state.mode === 'freecell') {
+    if (state.mode === 'klondike' || state.mode === 'freecell' || state.mode === 'yukon') {
       won = state.foundations.every(f => f.length === 13);
     } else if (state.mode === 'spider') {
       won = state.completed === 8;
+    } else if (state.mode === 'pyramid') {
+      won = state.pyramid.every(row => row.every(c => c === null));
+    } else if (state.mode === 'tripeaks') {
+      won = state.peaks.every(row => row.every(c => c === null));
     }
     if (won) {
       gameWon = true;
@@ -953,6 +1131,8 @@
     if (state.mode === 'klondike') {
       ready = state.stock.length === 0 && state.waste.length === 0 &&
         state.tableau.every(col => col.every(c => c.faceUp));
+    } else if (state.mode === 'yukon') {
+      ready = state.tableau.every(col => col.every(c => c.faceUp));
     } else if (state.mode === 'freecell') {
       ready = state.tableau.every(col => {
         for (let i = 0; i < col.length - 1; i++) {
@@ -986,7 +1166,7 @@
           }
         }
       }
-      if (!moved && (state.mode === 'klondike' || state.mode === 'freecell')) {
+      if (!moved && (state.mode === 'klondike' || state.mode === 'freecell' || state.mode === 'yukon')) {
         for (let colIdx = 0; colIdx < state.tableau.length; colIdx++) {
           const col = state.tableau[colIdx];
           if (!col.length) continue;
@@ -1022,15 +1202,23 @@
     timerLastTick = performance.now();
     hintHighlight = null;
     drag = null;
+    selectedCard = null;
     cardAnims = [];
 
     if (mode === 'klondike') {
       state = dealKlondike(Number(subOption), solvableGuarantee);
     } else if (mode === 'freecell') {
       state = dealFreeCell(solvableGuarantee);
-    } else {
+    } else if (mode === 'spider') {
       state = dealSpider(Number(subOption), solvableGuarantee);
+    } else if (mode === 'yukon') {
+      state = dealYukon(solvableGuarantee);
+    } else if (mode === 'pyramid') {
+      state = dealPyramid(solvableGuarantee);
+    } else if (mode === 'tripeaks') {
+      state = dealTriPeaks(solvableGuarantee);
     }
+    computeLayout();
     updateHud();
     updateAutoCompleteVisibility();
     requestRender();
@@ -1038,12 +1226,17 @@
 
   // --- Layout & Offscreen Sprite Cache ---
   function computeLayout() {
-    const cols = state ? state.tableau.length : 8;
+    let cols = 8;
+    if (state) {
+      if (state.mode === 'pyramid') cols = 7;
+      else if (state.mode === 'tripeaks') cols = 10;
+      else cols = state.tableau.length;
+    }
     const maxW = Math.floor((viewW - 24 - (cols - 1) * 8) / cols);
-    const cardW = Math.max(42, Math.min(104, maxW));
+    const cardW = Math.max(36, Math.min(104, maxW));
     const cardH = Math.round(cardW * 1.38);
     const totalCardsW = cols * cardW;
-    const gapX = Math.max(6, Math.min(18, Math.floor((viewW - totalCardsW - 24) / Math.max(1, cols - 1))));
+    const gapX = Math.max(5, Math.min(18, Math.floor((viewW - totalCardsW - 24) / Math.max(1, cols - 1))));
     const usedW = totalCardsW + gapX * (cols - 1);
     const marginX = Math.max(10, Math.floor((viewW - usedW) / 2));
     const topY = 14;
@@ -1051,7 +1244,7 @@
     const faceDownStep = Math.max(9, Math.round(cardH * 0.12));
     const faceUpStep = Math.max(18, Math.round(cardH * 0.24));
 
-    layout = { cardW, cardH, gapX, marginX, topY, rowY, faceDownStep, faceUpStep };
+    layout = { cardW, cardH, gapX, marginX, topY, rowY, faceDownStep, faceUpStep, cols };
   }
 
   function resizeCanvas() {
@@ -1175,6 +1368,32 @@
     return y;
   }
 
+  function getPyramidCardPos(r, c) {
+    const { cardW, cardH, gapX, rowY } = layout;
+    const stepX = cardW + Math.min(gapX, 10);
+    const stepY = Math.round(cardH * 0.44);
+    const rowW = (r + 1) * cardW + r * Math.min(gapX, 10);
+    const startX = (viewW - rowW) / 2;
+    return {
+      x: startX + c * stepX,
+      y: rowY + r * stepY
+    };
+  }
+
+  function getTriPeaksCardPos(r, c) {
+    const { cardW, cardH, gapX, rowY } = layout;
+    const pitch = cardW + gapX;
+    const stepY = Math.round(cardH * 0.46);
+    let colOffset = c;
+    if (r === 0) colOffset = 1.5 + c * 3;
+    else if (r === 1) colOffset = 1.0 + Math.floor(c / 2) * 3 + (c % 2);
+    else if (r === 2) colOffset = 0.5 + c;
+    return {
+      x: layout.marginX + colOffset * pitch,
+      y: rowY + r * stepY
+    };
+  }
+
   function hitTest(px, py) {
     const { cardW, cardH, topY, rowY } = layout;
 
@@ -1190,6 +1409,13 @@
         }
       }
       // Foundations (cols 3..6)
+      for (let f = 0; f < 4; f++) {
+        const fx = colX(3 + f);
+        if (px >= fx && px <= fx + cardW && py >= topY && py <= topY + cardH) {
+          return { zone: 'foundation', index: f };
+        }
+      }
+    } else if (state.mode === 'yukon') {
       for (let f = 0; f < 4; f++) {
         const fx = colX(3 + f);
         if (px >= fx && px <= fx + cardW && py >= topY && py <= topY + cardH) {
@@ -1216,6 +1442,39 @@
       if (px >= colX(0) && px <= colX(0) + cardW && py >= topY && py <= topY + cardH) {
         return { zone: 'stock' };
       }
+    } else if (state.mode === 'pyramid') {
+      if (px >= colX(0) && px <= colX(0) + cardW && py >= topY && py <= topY + cardH) {
+        return { zone: 'stock' };
+      }
+      if (px >= colX(1) && px <= colX(1) + cardW && py >= topY && py <= topY + cardH) {
+        if (state.waste.length > 0) return { zone: 'waste', index: state.waste.length - 1 };
+      }
+      for (let r = 6; r >= 0; r--) {
+        for (let c = 0; c <= r; c++) {
+          const card = state.pyramid[r][c];
+          if (!card) continue;
+          const pos = getPyramidCardPos(r, c);
+          if (px >= pos.x && px <= pos.x + cardW && py >= pos.y && py <= pos.y + cardH) {
+            return { zone: 'pyramid', row: r, col: c };
+          }
+        }
+      }
+      return null;
+    } else if (state.mode === 'tripeaks') {
+      if (px >= colX(0) && px <= colX(0) + cardW && py >= topY && py <= topY + cardH) {
+        return { zone: 'stock' };
+      }
+      for (let r = 3; r >= 0; r--) {
+        for (let c = 0; c < state.peaks[r].length; c++) {
+          const card = state.peaks[r][c];
+          if (!card) continue;
+          const pos = getTriPeaksCardPos(r, c);
+          if (px >= pos.x && px <= pos.x + cardW && py >= pos.y && py <= pos.y + cardH) {
+            return { zone: 'tripeaks', row: r, col: c };
+          }
+        }
+      }
+      return null;
     }
 
     // Tableau columns
@@ -1290,7 +1549,142 @@
       updateHud();
       checkWinCondition();
       requestRender();
+    } else if (state.mode === 'pyramid') {
+      const prevPos = getCardScreenPositions();
+      selectedCard = null;
+      pushUndo();
+      if (state.stock.length > 0) {
+        const c = state.stock.pop();
+        c.faceUp = true;
+        state.waste.push(c);
+        audio.deal();
+      } else if (state.waste.length > 0) {
+        while (state.waste.length > 0) {
+          const c = state.waste.pop();
+          c.faceUp = false;
+          state.stock.push(c);
+        }
+        audio.flip();
+      } else {
+        undoStack.pop();
+        audio.invalid();
+        return;
+      }
+      moves++;
+      launchCardAnimations(prevPos, 175, { x: colX(0), y: layout.topY });
+      updateHud();
+      requestRender();
+    } else if (state.mode === 'tripeaks') {
+      if (state.stock.length === 0) {
+        audio.invalid();
+        return;
+      }
+      const prevPos = getCardScreenPositions();
+      pushUndo();
+      const c = state.stock.pop();
+      c.faceUp = true;
+      state.waste.push(c);
+      state.combo = 0;
+      moves++;
+      audio.deal();
+      launchCardAnimations(prevPos, 175, { x: colX(0), y: layout.topY });
+      updateHud();
+      requestRender();
     }
+  }
+
+  function handlePyramidTap(hit) {
+    let tappedCard = null;
+    if (hit.zone === 'waste') {
+      if (!state.waste.length) return;
+      tappedCard = state.waste[state.waste.length - 1];
+    } else if (hit.zone === 'pyramid') {
+      if (!isPyramidExposed(hit.row, hit.col)) {
+        audio.invalid();
+        return;
+      }
+      tappedCard = state.pyramid[hit.row][hit.col];
+    }
+    if (!tappedCard) return;
+
+    // King removes immediately
+    if (tappedCard.rank === 13) {
+      pushUndo();
+      if (hit.zone === 'waste') state.waste.pop();
+      else state.pyramid[hit.row][hit.col] = null;
+      state.removed++;
+      selectedCard = null;
+      moves++;
+      audio.foundation(13);
+      updateHud();
+      checkWinCondition();
+      requestRender();
+      return;
+    }
+
+    if (!selectedCard) {
+      selectedCard = { ...hit, card: tappedCard };
+      audio.pick();
+      requestRender();
+      return;
+    }
+
+    // Same card -> deselect
+    if (selectedCard.card.id === tappedCard.id) {
+      selectedCard = null;
+      audio.uiClick();
+      requestRender();
+      return;
+    }
+
+    // Check sum == 13
+    if (selectedCard.card.rank + tappedCard.rank === 13) {
+      pushUndo();
+      const removeSlot = (slot) => {
+        if (slot.zone === 'waste') state.waste.pop();
+        else state.pyramid[slot.row][slot.col] = null;
+      };
+      removeSlot(selectedCard);
+      removeSlot(hit);
+      state.removed += 2;
+      selectedCard = null;
+      moves++;
+      audio.foundation(7);
+      updateHud();
+      checkWinCondition();
+      requestRender();
+    } else {
+      // Switch selection to newly tapped card
+      selectedCard = { ...hit, card: tappedCard };
+      audio.invalid();
+      requestRender();
+    }
+  }
+
+  function handleTriPeaksTap(hit) {
+    if (hit.zone !== 'tripeaks') return;
+    const card = state.peaks[hit.row][hit.col];
+    if (!card || !card.faceUp) {
+      audio.invalid();
+      return;
+    }
+    const wasteTop = state.waste[state.waste.length - 1];
+    if (!wasteTop || !isTriPeaksAdjacent(card.rank, wasteTop.rank)) {
+      audio.invalid();
+      return;
+    }
+    const prevPos = getCardScreenPositions();
+    pushUndo();
+    state.peaks[hit.row][hit.col] = null;
+    state.waste.push(card);
+    state.combo = (state.combo || 0) + 1;
+    updateTriPeaksVisibility();
+    moves++;
+    audio.foundation(Math.min(13, state.combo));
+    launchCardAnimations(prevPos, 175);
+    updateHud();
+    checkWinCondition();
+    requestRender();
   }
 
   function tryAutoMoveCard(hit) {
@@ -1364,8 +1758,8 @@
       const lead = moving[0];
       if (!lead.faceUp) return false;
 
-      // Single card -> Foundation (Klondike / FreeCell)
-      if (moving.length === 1 && (state.mode === 'klondike' || state.mode === 'freecell')) {
+      // Single card -> Foundation (Klondike / FreeCell / Yukon)
+      if (moving.length === 1 && (state.mode === 'klondike' || state.mode === 'freecell' || state.mode === 'yukon')) {
         const fIdx = SUITS.indexOf(lead.suit);
         if (state.foundations[fIdx].length + 1 === lead.rank) {
           pushUndo();
@@ -1387,7 +1781,7 @@
       for (let c = 0; c < state.tableau.length; c++) {
         if (c === hit.col) continue;
         const dst = state.tableau[c];
-        if (state.mode === 'klondike') {
+        if (state.mode === 'klondike' || state.mode === 'yukon') {
           if ((dst.length === 0 && lead.rank === 13) ||
               (dst.length > 0 && canStackKlondike(lead, dst[dst.length - 1]))) {
             pushUndo();
@@ -1468,6 +1862,14 @@
       handleStockClick();
       return;
     }
+    if (state.mode === 'pyramid') {
+      handlePyramidTap(hit);
+      return;
+    }
+    if (state.mode === 'tripeaks') {
+      handleTriPeaksTap(hit);
+      return;
+    }
 
     let cards = null;
     let originX = 0;
@@ -1483,11 +1885,11 @@
       cards = [c];
       originX = colX(hit.index);
       originY = layout.topY;
-    } else if (hit.zone === 'foundation' && (state.mode === 'klondike' || state.mode === 'freecell')) {
+    } else if (hit.zone === 'foundation' && (state.mode === 'klondike' || state.mode === 'freecell' || state.mode === 'yukon')) {
       const f = state.foundations[hit.index];
       if (!f.length) return;
       cards = [f[f.length - 1]];
-      originX = colX((state.mode === 'klondike' ? 3 : 4) + hit.index);
+      originX = colX((state.mode === 'freecell' ? 4 : 3) + hit.index);
       originY = layout.topY;
     } else if (hit.zone === 'tableau' && hit.index >= 0) {
       const col = state.tableau[hit.col];
@@ -1561,7 +1963,7 @@
 
     // Check top slots
     if (cy >= topY - 10 && cy <= topY + cardH + 10) {
-      if (state.mode === 'klondike' && activeDrag.cards.length === 1) {
+      if ((state.mode === 'klondike' || state.mode === 'yukon') && activeDrag.cards.length === 1) {
         for (let f = 0; f < 4; f++) {
           const fx = colX(3 + f);
           if (cx >= fx && cx <= fx + cardW) {
@@ -1597,7 +1999,7 @@
         const x = colX(c);
         if (cx >= x - 6 && cx <= x + cardW + 6) {
           const dst = state.tableau[c];
-          if (state.mode === 'klondike') {
+          if (state.mode === 'klondike' || state.mode === 'yukon') {
             if ((dst.length === 0 && lead.rank === 13) ||
                 (dst.length > 0 && canStackKlondike(lead, dst[dst.length - 1]))) {
               return { zone: 'tableau', col: c };
@@ -1672,6 +2074,59 @@
   // --- Hint Finder ---
   function findHint() {
     if (gameWon) return;
+
+    if (state.mode === 'pyramid') {
+      const exposed = [];
+      for (let r = 0; r < 7; r++) {
+        for (let c = 0; c <= r; c++) {
+          const card = state.pyramid[r][c];
+          if (card && isPyramidExposed(r, c)) {
+            const pos = getPyramidCardPos(r, c);
+            exposed.push({ card, x: pos.x, y: pos.y, label: `${r + 1}행 ${rankLabel(card.rank)}${card.suit}` });
+          }
+        }
+      }
+      if (state.waste.length > 0) {
+        const w = state.waste[state.waste.length - 1];
+        exposed.push({ card: w, x: colX(1), y: layout.topY, label: `폐기 더미 ${rankLabel(w.rank)}${w.suit}` });
+      }
+      for (const item of exposed) {
+        if (item.card.rank === 13) {
+          return { x: item.x, y: item.y, msg: `${item.label} (K 단독 제거)` };
+        }
+      }
+      for (let i = 0; i < exposed.length; i++) {
+        for (let j = i + 1; j < exposed.length; j++) {
+          if (exposed[i].card.rank + exposed[j].card.rank === 13) {
+            return { x: exposed[i].x, y: exposed[i].y, msg: `${exposed[i].label} + ${exposed[j].label} = 13` };
+          }
+        }
+      }
+      if (state.stock.length > 0 || state.waste.length > 0) {
+        return { x: colX(0), y: layout.topY, msg: '왼쪽 위 스톡에서 카드를 넘겨보세요.' };
+      }
+      return { x: -1, y: -1, msg: '더 이상 13을 만들 수 없습니다. 실행 취소를 활용해 보세요.' };
+    }
+
+    if (state.mode === 'tripeaks') {
+      const wasteTop = state.waste[state.waste.length - 1];
+      if (wasteTop) {
+        for (let r = 3; r >= 0; r--) {
+          for (let c = 0; c < state.peaks[r].length; c++) {
+            const card = state.peaks[r][c];
+            if (card && card.faceUp && isTriPeaksAdjacent(card.rank, wasteTop.rank)) {
+              const pos = getTriPeaksCardPos(r, c);
+              return { x: pos.x, y: pos.y, msg: `${rankLabel(card.rank)}${card.suit} 선택 가능 (기준: ${rankLabel(wasteTop.rank)})` };
+            }
+          }
+        }
+      }
+      if (state.stock.length > 0) {
+        return { x: colX(0), y: layout.topY, msg: '왼쪽 위 스톡에서 새 기준 카드를 뽑으세요.' };
+      }
+      return { x: -1, y: -1, msg: '이동할 수 있는 카드가 없습니다. 실행 취소를 활용해 보세요.' };
+    }
+
     // Check waste or tableau moves
     if (state.mode === 'klondike' && state.waste.length > 0) {
       const c = state.waste[state.waste.length - 1];
@@ -1696,7 +2151,7 @@
         if (state.mode === 'spider' && !isValidSpiderRun(sub)) continue;
         const lead = sub[0];
 
-        if (sub.length === 1 && (state.mode === 'klondike' || state.mode === 'freecell')) {
+        if (sub.length === 1 && (state.mode === 'klondike' || state.mode === 'freecell' || state.mode === 'yukon')) {
           const fIdx = SUITS.indexOf(lead.suit);
           if (state.foundations[fIdx].length + 1 === lead.rank) {
             return { x: colX(c), y: getTableauCardY(col, i), msg: `${c + 1}번 열의 ${rankLabel(lead.rank)}${lead.suit} → 파운데이션` };
@@ -1705,7 +2160,7 @@
         for (let dstIdx = 0; dstIdx < state.tableau.length; dstIdx++) {
           if (dstIdx === c) continue;
           const dst = state.tableau[dstIdx];
-          if (state.mode === 'klondike') {
+          if (state.mode === 'klondike' || state.mode === 'yukon') {
             if ((dst.length === 0 && lead.rank === 13 && i > 0) ||
                 (dst.length > 0 && canStackKlondike(lead, dst[dst.length - 1]))) {
               return { x: colX(c), y: getTableauCardY(col, i), msg: `${c + 1}번 열 ${rankLabel(lead.rank)}${lead.suit} → ${dstIdx + 1}번 열` };
@@ -1742,8 +2197,8 @@
     if (!state) return map;
     const { cardW, topY } = layout;
 
-    if (state.mode === 'klondike') {
-      if (state.waste.length > 0) {
+    if (state.mode === 'klondike' || state.mode === 'yukon') {
+      if (state.mode === 'klondike' && state.waste.length > 0) {
         const showN = state.drawCount === 3 ? Math.min(3, state.waste.length) : 1;
         const startIdx = state.waste.length - showN;
         for (let i = 0; i < showN; i++) {
@@ -1766,6 +2221,26 @@
         const pile = state.foundations[f];
         if (pile.length > 0) {
           map.set(pile[pile.length - 1].id, { x: colX(4 + f), y: topY });
+        }
+      }
+    } else if (state.mode === 'pyramid') {
+      if (state.waste.length > 0) {
+        map.set(state.waste[state.waste.length - 1].id, { x: colX(1), y: topY });
+      }
+      for (let r = 0; r < 7; r++) {
+        for (let c = 0; c <= r; c++) {
+          const card = state.pyramid[r][c];
+          if (card) map.set(card.id, getPyramidCardPos(r, c));
+        }
+      }
+    } else if (state.mode === 'tripeaks') {
+      if (state.waste.length > 0) {
+        map.set(state.waste[state.waste.length - 1].id, { x: colX(1), y: topY });
+      }
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < state.peaks[r].length; c++) {
+          const card = state.peaks[r][c];
+          if (card) map.set(card.id, getTriPeaksCardPos(r, c));
         }
       }
     }
@@ -1809,6 +2284,16 @@
     if (!state) return null;
     for (const col of state.tableau) {
       for (const c of col) if (c.id === id) return c;
+    }
+    if (state.pyramid) {
+      for (const row of state.pyramid) {
+        for (const c of row) if (c && c.id === id) return c;
+      }
+    }
+    if (state.peaks) {
+      for (const row of state.peaks) {
+        for (const c of row) if (c && c.id === id) return c;
+      }
     }
     if (state.waste) {
       for (const c of state.waste) if (c.id === id) return c;
@@ -1928,6 +2413,93 @@
           ctx.drawImage(getCardSprite({ suit: '♠', rank: 13 }, true), x, topY, cardW, cardH);
         } else {
           ctx.drawImage(getSlotSprite('K'), x, topY, cardW, cardH);
+        }
+      }
+    } else if (state.mode === 'yukon') {
+      for (let f = 0; f < 4; f++) {
+        const fx = colX(3 + f);
+        ctx.drawImage(getSlotSprite(SUITS[f]), fx, topY, cardW, cardH);
+        const pile = state.foundations[f];
+        if (pile.length > 0) {
+          const topCard = pile[pile.length - 1];
+          const renderCard = isCardHidden(topCard) ? pile[pile.length - 2] : topCard;
+          if (renderCard) {
+            ctx.drawImage(getCardSprite(renderCard, true), fx, topY, cardW, cardH);
+          }
+        }
+      }
+    } else if (state.mode === 'pyramid') {
+      if (state.stock.length > 0) {
+        ctx.drawImage(getCardSprite(state.stock[0], false), colX(0), topY, cardW, cardH);
+      } else {
+        ctx.drawImage(getSlotSprite('↻'), colX(0), topY, cardW, cardH);
+      }
+      ctx.drawImage(getSlotSprite(''), colX(1), topY, cardW, cardH);
+      if (state.waste.length > 0) {
+        const topCard = state.waste[state.waste.length - 1];
+        const renderCard = isCardHidden(topCard) ? state.waste[state.waste.length - 2] : topCard;
+        if (renderCard) {
+          ctx.drawImage(getCardSprite(renderCard, true), colX(1), topY, cardW, cardH);
+          if (selectedCard && selectedCard.zone === 'waste') {
+            ctx.save();
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.roundRect(colX(1) - 2, topY - 2, cardW + 4, cardH + 4, 8);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+      ctx.drawImage(getSlotSprite(`${state.removed}/28`), colX(6), topY, cardW, cardH);
+
+      // Draw Pyramid rows
+      for (let r = 0; r < 7; r++) {
+        for (let c = 0; c <= r; c++) {
+          const card = state.pyramid[r][c];
+          if (!card || isCardHidden(card)) continue;
+          const pos = getPyramidCardPos(r, c);
+          ctx.drawImage(getCardSprite(card, true), pos.x, pos.y, cardW, cardH);
+          if (!isPyramidExposed(r, c)) {
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+            ctx.beginPath();
+            ctx.roundRect(pos.x, pos.y, cardW, cardH, Math.max(5, Math.round(cardW * 0.09)));
+            ctx.fill();
+          }
+          if (selectedCard && selectedCard.zone === 'pyramid' && selectedCard.row === r && selectedCard.col === c) {
+            ctx.save();
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.roundRect(pos.x - 2, pos.y - 2, cardW + 4, cardH + 4, 8);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+    } else if (state.mode === 'tripeaks') {
+      if (state.stock.length > 0) {
+        ctx.drawImage(getCardSprite(state.stock[0], false), colX(0), topY, cardW, cardH);
+      } else {
+        ctx.drawImage(getSlotSprite('0'), colX(0), topY, cardW, cardH);
+      }
+      ctx.drawImage(getSlotSprite(''), colX(1), topY, cardW, cardH);
+      if (state.waste.length > 0) {
+        const topCard = state.waste[state.waste.length - 1];
+        const renderCard = isCardHidden(topCard) ? state.waste[state.waste.length - 2] : topCard;
+        if (renderCard) {
+          ctx.drawImage(getCardSprite(renderCard, true), colX(1), topY, cardW, cardH);
+        }
+      }
+      ctx.drawImage(getSlotSprite(state.combo > 1 ? `x${state.combo}` : `남은${state.stock.length}`), colX(9), topY, cardW, cardH);
+
+      // Draw TriPeaks rows
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < state.peaks[r].length; c++) {
+          const card = state.peaks[r][c];
+          if (!card || isCardHidden(card)) continue;
+          const pos = getTriPeaksCardPos(r, c);
+          ctx.drawImage(getCardSprite(card, card.faceUp), pos.x, pos.y, cardW, cardH);
         }
       }
     }
@@ -2056,6 +2628,7 @@
     const prev = undoStack.pop();
     state = prev.state;
     moves = prev.moves;
+    selectedCard = null;
     audio.undo();
     launchCardAnimations(prevPos, 175);
     updateHud();
