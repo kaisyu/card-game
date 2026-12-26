@@ -1,4 +1,4 @@
-const CACHE_NAME = 'classic-card-pwa-v1';
+const CACHE_NAME = 'classic-card-pwa-v2';
 const ASSETS = [
   './',
   './index.html',

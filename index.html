@@ -161,6 +161,8 @@
       <button id="btn-undo" title="실행 취소 (Ctrl+Z)">실행 취소</button>
       <button id="btn-hint" title="힌트 보기 (H)">힌트</button>
       <button id="btn-auto" class="auto-btn">자동 완성</button>
+      <button id="btn-sfx" class="active" title="효과음 켜기/끄기">🔊 효과음</button>
+      <button id="btn-bgm" class="active" title="배경음악 켜기/끄기">🎵 배경음</button>
       <select id="sel-theme" aria-label="테이블 색상">
         <option value="emerald">에메랄드</option>
         <option value="navy">네이비</option>
@@ -219,12 +221,276 @@
   const btnUndo = document.getElementById('btn-undo');
   const btnHint = document.getElementById('btn-hint');
   const btnAuto = document.getElementById('btn-auto');
+  const btnSfx = document.getElementById('btn-sfx');
+  const btnBgm = document.getElementById('btn-bgm');
   const hudMoves = document.getElementById('hud-moves');
   const hudTime = document.getElementById('hud-time');
   const toastEl = document.getElementById('toast');
   const winModal = document.getElementById('win-modal');
   const winStats = document.getElementById('win-stats');
   const btnWinNew = document.getElementById('btn-win-new');
+
+  // --- Web Audio Engine (SFX & Ambient BGM) ---
+  const audio = (() => {
+    const SFX_KEY = 'cardgame_sfx';
+    const BGM_KEY = 'cardgame_bgm';
+    let sfxOn = localStorage.getItem(SFX_KEY) !== '0';
+    let bgmOn = localStorage.getItem(BGM_KEY) !== '0';
+    let actx = null;
+    let masterGain = null;
+    let sfxGain = null;
+    let bgmGain = null;
+    let noiseBuffer = null;
+    let bgmTimer = null;
+    let bgmStep = 0;
+    let nextNoteTime = 0;
+
+    // Warm lounge progression: Cmaj7 -> Am7 -> Fmaj7 -> G6
+    const CHORDS = [
+      [261.63, 329.63, 392.00, 493.88], // Cmaj7
+      [220.00, 261.63, 329.63, 392.00], // Am7
+      [174.61, 220.00, 261.63, 329.63], // Fmaj7
+      [196.00, 246.94, 293.66, 329.63]  // G6
+    ];
+    const ARP_PATTERN = [0, 2, 1, 3, 2, 1, 3, 2];
+
+    function ensureContext() {
+      if (!actx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        actx = new AC();
+        masterGain = actx.createGain();
+        masterGain.gain.value = 0.85;
+        masterGain.connect(actx.destination);
+
+        sfxGain = actx.createGain();
+        sfxGain.gain.value = sfxOn ? 1 : 0;
+        sfxGain.connect(masterGain);
+
+        bgmGain = actx.createGain();
+        bgmGain.gain.value = bgmOn ? 0.22 : 0;
+        bgmGain.connect(masterGain);
+
+        // Prebuild short white-noise buffer for crisp card paper/felt sounds
+        const len = Math.floor(actx.sampleRate * 0.15);
+        noiseBuffer = actx.createBuffer(1, len, actx.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+      }
+      if (actx.state === 'suspended') {
+        actx.resume().catch(() => {});
+      }
+      return actx;
+    }
+
+    function unlockAndSync() {
+      const c = ensureContext();
+      if (!c) return;
+      if (bgmOn && !document.hidden) startBgmLoop();
+    }
+
+    function playNoise(duration, filterFreq, q, gainVal, delay = 0) {
+      if (!sfxOn) return;
+      const c = ensureContext();
+      if (!c || !noiseBuffer) return;
+      const t = c.currentTime + delay;
+      const src = c.createBufferSource();
+      src.buffer = noiseBuffer;
+      const filter = c.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(filterFreq, t);
+      filter.Q.setValueAtTime(q, t);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(gainVal, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(sfxGain);
+      src.start(t);
+      src.stop(t + duration + 0.01);
+    }
+
+    function playTone(freqStart, freqEnd, duration, type, gainVal, delay = 0) {
+      if (!sfxOn) return;
+      const c = ensureContext();
+      if (!c) return;
+      const t = c.currentTime + delay;
+      const osc = c.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, t);
+      if (freqEnd !== freqStart) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t + duration);
+      }
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(gainVal, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+      osc.connect(g);
+      g.connect(sfxGain);
+      osc.start(t);
+      osc.stop(t + duration + 0.015);
+    }
+
+    function scheduleBgmStep(time, stepIdx) {
+      if (!actx || !bgmOn || document.hidden) return;
+      const chordIdx = Math.floor(stepIdx / 8) % CHORDS.length;
+      const subStep = stepIdx % 8;
+      const chord = CHORDS[chordIdx];
+
+      // Warm pad on beat 0 of each bar
+      if (subStep === 0) {
+        chord.forEach((freq, i) => {
+          const osc = actx.createOscillator();
+          osc.type = i === 0 ? 'triangle' : 'sine';
+          osc.frequency.setValueAtTime(freq * (i === 0 ? 0.5 : 1), time);
+
+          const lp = actx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(750, time);
+
+          const g = actx.createGain();
+          g.gain.setValueAtTime(0.0001, time);
+          g.gain.linearRampToValueAtTime(i === 0 ? 0.16 : 0.09, time + 0.45);
+          g.gain.exponentialRampToValueAtTime(0.001, time + 3.4);
+
+          osc.connect(lp);
+          lp.connect(g);
+          g.connect(bgmGain);
+          osc.start(time);
+          osc.stop(time + 3.5);
+        });
+      }
+
+      // Gentle plucked arpeggio note
+      const noteFreq = chord[ARP_PATTERN[subStep]] * (subStep % 4 === 3 ? 2 : 1);
+      const osc = actx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(noteFreq, time);
+
+      const g = actx.createGain();
+      g.gain.setValueAtTime(0.0001, time);
+      g.gain.linearRampToValueAtTime(0.09, time + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, time + 0.65);
+
+      osc.connect(g);
+      g.connect(bgmGain);
+      osc.start(time);
+      osc.stop(time + 0.7);
+    }
+
+    function startBgmLoop() {
+      if (!bgmOn || bgmTimer || document.hidden) return;
+      const c = ensureContext();
+      if (!c) return;
+      nextNoteTime = Math.max(c.currentTime + 0.05, nextNoteTime);
+      bgmTimer = setInterval(() => {
+        if (!actx || !bgmOn || document.hidden) return;
+        const horizon = actx.currentTime + 0.6;
+        while (nextNoteTime < horizon) {
+          scheduleBgmStep(nextNoteTime, bgmStep++);
+          nextNoteTime += 0.45;
+        }
+      }, 250);
+    }
+
+    function stopBgmLoop() {
+      if (bgmTimer) {
+        clearInterval(bgmTimer);
+        bgmTimer = null;
+      }
+    }
+
+    function updateButtons() {
+      btnSfx.classList.toggle('active', sfxOn);
+      btnSfx.textContent = sfxOn ? '🔊 효과음' : '🔇 효과음';
+      btnBgm.classList.toggle('active', bgmOn);
+      btnBgm.textContent = bgmOn ? '🎵 배경음' : '🎵 끔';
+    }
+
+    return {
+      unlockAndSync,
+      updateButtons,
+      toggleSfx() {
+        sfxOn = !sfxOn;
+        localStorage.setItem(SFX_KEY, sfxOn ? '1' : '0');
+        const c = ensureContext();
+        if (c && sfxGain) sfxGain.gain.setValueAtTime(sfxOn ? 1 : 0, c.currentTime);
+        updateButtons();
+        if (sfxOn) this.pick();
+      },
+      toggleBgm() {
+        bgmOn = !bgmOn;
+        localStorage.setItem(BGM_KEY, bgmOn ? '1' : '0');
+        const c = ensureContext();
+        if (c && bgmGain) {
+          bgmGain.gain.setTargetAtTime(bgmOn ? 0.22 : 0, c.currentTime, 0.08);
+        }
+        if (bgmOn) {
+          nextNoteTime = c ? c.currentTime + 0.05 : 0;
+          startBgmLoop();
+        } else {
+          stopBgmLoop();
+        }
+        updateButtons();
+      },
+      onVisibilityChange() {
+        if (document.hidden) {
+          stopBgmLoop();
+        } else if (bgmOn && actx) {
+          if (actx.state === 'suspended') actx.resume().catch(() => {});
+          nextNoteTime = actx.currentTime + 0.08;
+          startBgmLoop();
+        }
+      },
+      pick() {
+        playNoise(0.055, 1900, 1.8, 0.18);
+        playTone(420, 520, 0.035, 'sine', 0.04);
+      },
+      place() {
+        playTone(155, 68, 0.055, 'triangle', 0.16);
+        playNoise(0.05, 1100, 1.2, 0.12);
+      },
+      flip() {
+        playNoise(0.06, 2400, 1.5, 0.15);
+        playTone(300, 440, 0.045, 'sine', 0.05);
+      },
+      deal() {
+        for (let i = 0; i < 3; i++) {
+          playNoise(0.05, 1700 + i * 250, 1.4, 0.12, i * 0.045);
+        }
+      },
+      foundation(rank = 1) {
+        const base = 440 * Math.pow(2, (rank - 1) / 12);
+        playTone(base, base * 1.005, 0.16, 'sine', 0.14);
+        playTone(base * 1.5, base * 1.5, 0.14, 'triangle', 0.05, 0.02);
+      },
+      undo() {
+        playTone(440, 440, 0.06, 'sine', 0.09);
+        playTone(330, 330, 0.08, 'sine', 0.09, 0.055);
+      },
+      hint() {
+        playTone(523.25, 523.25, 0.09, 'sine', 0.09);
+        playTone(659.25, 659.25, 0.12, 'sine', 0.09, 0.075);
+      },
+      invalid() {
+        playTone(130, 88, 0.09, 'triangle', 0.12);
+      },
+      spiderComplete() {
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+          playTone(f, f, 0.18, 'triangle', 0.13, i * 0.07);
+        });
+      },
+      win() {
+        [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51, 1567.98].forEach((f, i) => {
+          playTone(f, f, 0.32, 'sine', 0.14, i * 0.08);
+          playTone(f * 0.5, f * 0.5, 0.35, 'triangle', 0.06, i * 0.08);
+        });
+      }
+    };
+  })();
 
   // --- State ---
   let mode = 'klondike'; // 'klondike' | 'freecell' | 'spider'
@@ -525,6 +791,7 @@
       col[col.length - 1].faceUp = true;
     }
     showToast(`완성 세트 +1 (${state.completed}/8)`);
+    audio.spiderComplete();
     return true;
   }
 
@@ -540,6 +807,7 @@
       gameWon = true;
       winStats.textContent = `이동 횟수: ${moves}회 · 소요 시간: ${formatTime(elapsedSec)}`;
       winModal.classList.add('open');
+      audio.win();
     }
     updateAutoCompleteVisibility();
   }
@@ -571,6 +839,7 @@
     const step = () => {
       if (gameWon || safety++ > 200) return;
       let moved = false;
+      let movedRank = 1;
       if (state.mode === 'freecell') {
         for (let i = 0; i < 4 && !moved; i++) {
           const c = state.freecells[i];
@@ -580,6 +849,7 @@
             state.foundations[fIdx].push(c);
             state.freecells[i] = null;
             moved = true;
+            movedRank = c.rank;
           }
         }
       }
@@ -592,12 +862,14 @@
           if (state.foundations[fIdx].length + 1 === c.rank) {
             state.foundations[fIdx].push(col.pop());
             moved = true;
+            movedRank = c.rank;
             break;
           }
         }
       }
       if (moved) {
         moves++;
+        audio.foundation(movedRank);
         updateHud();
         requestRender(120);
         checkWinCondition();
@@ -845,14 +1117,17 @@
           c.faceUp = true;
           state.waste.push(c);
         }
+        audio.deal();
       } else if (state.waste.length > 0) {
         while (state.waste.length > 0) {
           const c = state.waste.pop();
           c.faceUp = false;
           state.stock.push(c);
         }
+        audio.flip();
       } else {
         undoStack.pop();
+        audio.invalid();
         return;
       }
       moves++;
@@ -862,6 +1137,7 @@
       if (state.stock.length === 0) return;
       if (state.tableau.some(col => col.length === 0)) {
         showToast('빈 열이 있을 때는 카드를 분배할 수 없습니다.');
+        audio.invalid();
         return;
       }
       pushUndo();
@@ -871,6 +1147,7 @@
         state.tableau[c].push(card);
         checkSpiderComplete(c);
       }
+      audio.deal();
       moves++;
       updateHud();
       checkWinCondition();
@@ -890,6 +1167,7 @@
         pushUndo();
         state.foundations[fIdx].push(state.waste.pop());
         moves++;
+        audio.foundation(card.rank);
         updateHud();
         checkWinCondition();
         requestRender();
@@ -903,6 +1181,7 @@
           pushUndo();
           col.push(state.waste.pop());
           moves++;
+          audio.place();
           updateHud();
           requestRender();
           return true;
@@ -917,6 +1196,7 @@
         state.foundations[fIdx].push(card);
         state.freecells[hit.index] = null;
         moves++;
+        audio.foundation(card.rank);
         updateHud();
         checkWinCondition();
         requestRender();
@@ -929,6 +1209,7 @@
           col.push(card);
           state.freecells[hit.index] = null;
           moves++;
+          audio.place();
           updateHud();
           requestRender();
           return true;
@@ -946,8 +1227,11 @@
         if (state.foundations[fIdx].length + 1 === lead.rank) {
           pushUndo();
           state.foundations[fIdx].push(col.pop());
-          if (col.length > 0) col[col.length - 1].faceUp = true;
+          const flipped = col.length > 0 && !col[col.length - 1].faceUp;
+          if (flipped) col[col.length - 1].faceUp = true;
           moves++;
+          audio.foundation(lead.rank);
+          if (flipped) audio.flip();
           updateHud();
           checkWinCondition();
           requestRender();
@@ -964,8 +1248,11 @@
               (dst.length > 0 && canStackKlondike(lead, dst[dst.length - 1]))) {
             pushUndo();
             dst.push(...col.splice(hit.index));
-            if (col.length > 0) col[col.length - 1].faceUp = true;
+            const flipped = col.length > 0 && !col[col.length - 1].faceUp;
+            if (flipped) col[col.length - 1].faceUp = true;
             moves++;
+            audio.place();
+            if (flipped) audio.flip();
             updateHud();
             checkWinCondition();
             requestRender();
@@ -978,6 +1265,7 @@
             pushUndo();
             dst.push(...col.splice(hit.index));
             moves++;
+            audio.place();
             updateHud();
             checkWinCondition();
             requestRender();
@@ -988,9 +1276,12 @@
           if (dst.length > 0 && dst[dst.length - 1].rank === lead.rank + 1) {
             pushUndo();
             dst.push(...col.splice(hit.index));
-            if (col.length > 0) col[col.length - 1].faceUp = true;
+            const flipped = col.length > 0 && !col[col.length - 1].faceUp;
+            if (flipped) col[col.length - 1].faceUp = true;
             checkSpiderComplete(c);
             moves++;
+            audio.place();
+            if (flipped) audio.flip();
             updateHud();
             checkWinCondition();
             requestRender();
@@ -1006,6 +1297,7 @@
           pushUndo();
           state.freecells[emptyIdx] = col.pop();
           moves++;
+          audio.place();
           updateHud();
           requestRender();
           return true;
@@ -1061,6 +1353,7 @@
     }
 
     if (cards) {
+      audio.pick();
       canvas.setPointerCapture(e.pointerId);
       drag = {
         cards,
@@ -1095,7 +1388,9 @@
 
     // Treat minimal drag as click -> smart auto-move
     if (activeDrag.movedDist < 6) {
-      tryAutoMoveCard(activeDrag.from);
+      if (!tryAutoMoveCard(activeDrag.from)) {
+        audio.invalid();
+      }
       requestRender();
       return;
     }
@@ -1106,6 +1401,8 @@
 
     if (target) {
       executeDrop(activeDrag, target);
+    } else {
+      audio.invalid();
     }
     requestRender();
   }
@@ -1178,6 +1475,7 @@
     pushUndo();
     const { from, cards } = activeDrag;
 
+    let flipped = false;
     // Remove from source
     if (from.zone === 'waste') {
       state.waste.pop();
@@ -1190,20 +1488,25 @@
       srcCol.splice(from.index, cards.length);
       if (srcCol.length > 0 && !srcCol[srcCol.length - 1].faceUp) {
         srcCol[srcCol.length - 1].faceUp = true;
+        flipped = true;
       }
     }
 
     // Place into target
     if (target.zone === 'foundation') {
       state.foundations[target.index].push(cards[0]);
+      audio.foundation(cards[0].rank);
     } else if (target.zone === 'freecell') {
       state.freecells[target.index] = cards[0];
+      audio.place();
     } else if (target.zone === 'tableau') {
       state.tableau[target.col].push(...cards);
+      audio.place();
       if (state.mode === 'spider') {
         checkSpiderComplete(target.col);
       }
     }
+    if (flipped) audio.flip();
 
     moves++;
     updateHud();
@@ -1463,14 +1766,24 @@
     showToast(solvableGuarantee ? '새 게임부터 클리어 가능 덱을 우선 생성합니다.' : '완전 무작위 셔플 모드로 전환했습니다.');
   });
 
-  btnNew.addEventListener('click', startNewGame);
-  btnWinNew.addEventListener('click', startNewGame);
+  btnNew.addEventListener('click', () => {
+    audio.deal();
+    startNewGame();
+  });
+  btnWinNew.addEventListener('click', () => {
+    audio.deal();
+    startNewGame();
+  });
+
+  btnSfx.addEventListener('click', () => audio.toggleSfx());
+  btnBgm.addEventListener('click', () => audio.toggleBgm());
 
   btnUndo.addEventListener('click', () => {
     if (!undoStack.length || gameWon) return;
     const prev = undoStack.pop();
     state = prev.state;
     moves = prev.moves;
+    audio.undo();
     updateHud();
     updateAutoCompleteVisibility();
     requestRender();
@@ -1480,6 +1793,7 @@
     const h = findHint();
     if (!h) return;
     showToast(h.msg);
+    audio.hint();
     if (h.x >= 0) {
       hintHighlight = { x: h.x, y: h.y, until: performance.now() + 1400 };
       requestRender(1400);
@@ -1498,6 +1812,7 @@
   });
 
   document.addEventListener('visibilitychange', () => {
+    audio.onVisibilityChange();
     if (document.hidden && rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
@@ -1506,12 +1821,21 @@
     }
   });
 
+  const unlockAudioOnce = () => {
+    audio.unlockAndSync();
+    window.removeEventListener('pointerdown', unlockAudioOnce);
+    window.removeEventListener('keydown', unlockAudioOnce);
+  };
+  window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
+  window.addEventListener('keydown', unlockAudioOnce, { passive: true });
+
   canvas.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('resize', resizeCanvas);
 
   // --- Boot ---
+  audio.updateButtons();
   updateSubOptions();
   startNewGame();
   resizeCanvas();
