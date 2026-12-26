@@ -143,6 +143,70 @@
     }
     .modal-card h2 { margin: 0 0 8px; color: #fde047; font-size: 22px; }
     .modal-card p { margin: 0 0 18px; color: #cbd5e1; font-size: 14px; line-height: 1.5; }
+    #help-modal {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.68);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 25;
+      padding: 16px;
+    }
+    #help-modal.open { display: flex; }
+    .help-card {
+      background: #0f172a;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 16px;
+      padding: 18px 20px;
+      max-width: 520px;
+      width: 100%;
+      max-height: 85vh;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      text-align: left;
+    }
+    .help-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .help-head h2 { margin: 0; color: #fde047; font-size: 18px; }
+    .help-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .help-tabs button {
+      font-size: 12px;
+      padding: 5px 9px;
+    }
+    .help-body {
+      overflow-y: auto;
+      color: #cbd5e1;
+      font-size: 13.5px;
+      line-height: 1.6;
+      padding-right: 4px;
+    }
+    .help-body h3 {
+      margin: 0 0 6px;
+      color: #f8fafc;
+      font-size: 15px;
+    }
+    .help-body ul {
+      margin: 6px 0 12px;
+      padding-left: 18px;
+    }
+    .help-body li { margin-bottom: 4px; }
+    .help-tips {
+      background: rgba(255, 255, 255, 0.06);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      color: #94a3b8;
+    }
   </style>
 </head>
 <body>
@@ -178,6 +242,11 @@
         <option value="navy">네이비</option>
         <option value="burgundy">버건디</option>
       </select>
+      <select id="sel-lang" aria-label="언어">
+        <option value="ko">한국어</option>
+        <option value="en">English</option>
+      </select>
+      <button id="btn-help" title="게임 규칙 및 도움말">❓ 도움말</button>
     </div>
     <div class="hud">
       <span id="hud-moves">이동: 0</span>
@@ -190,9 +259,19 @@
     <div id="toast"></div>
     <div id="win-modal">
       <div class="modal-card">
-        <h2>클리어 축하합니다!</h2>
+        <h2 id="win-title">클리어 축하합니다!</h2>
         <p id="win-stats"></p>
         <button id="btn-win-new" class="primary">다음 판 시작</button>
+      </div>
+    </div>
+    <div id="help-modal">
+      <div class="help-card">
+        <div class="help-head">
+          <h2 id="help-title">게임 규칙 및 도움말</h2>
+          <button id="btn-help-close" aria-label="닫기">✕</button>
+        </div>
+        <div class="help-tabs" id="help-tabs"></div>
+        <div class="help-body" id="help-body"></div>
       </div>
     </div>
   </div>
@@ -226,6 +305,7 @@
   const selMode = document.getElementById('sel-mode');
   const selOpt = document.getElementById('sel-opt');
   const selTheme = document.getElementById('sel-theme');
+  const selLang = document.getElementById('sel-lang');
   const btnSolvable = document.getElementById('btn-solvable');
   const btnNew = document.getElementById('btn-new');
   const btnUndo = document.getElementById('btn-undo');
@@ -234,12 +314,335 @@
   const btnSfx = document.getElementById('btn-sfx');
   const btnBgm = document.getElementById('btn-bgm');
   const selBgm = document.getElementById('sel-bgm');
+  const btnHelp = document.getElementById('btn-help');
   const hudMoves = document.getElementById('hud-moves');
   const hudTime = document.getElementById('hud-time');
   const toastEl = document.getElementById('toast');
   const winModal = document.getElementById('win-modal');
+  const winTitle = document.getElementById('win-title');
   const winStats = document.getElementById('win-stats');
   const btnWinNew = document.getElementById('btn-win-new');
+  const helpModal = document.getElementById('help-modal');
+  const helpTitle = document.getElementById('help-title');
+  const helpTabs = document.getElementById('help-tabs');
+  const helpBody = document.getElementById('help-body');
+  const btnHelpClose = document.getElementById('btn-help-close');
+
+  // --- Internationalization (ko / en) ---
+  const LANG_KEY = 'cardgame_lang';
+  function detectBrowserLang() {
+    const navLang = (navigator.languages && navigator.languages[0]) || navigator.language || 'en';
+    return navLang.toLowerCase().startsWith('ko') ? 'ko' : 'en';
+  }
+  let lang = localStorage.getItem(LANG_KEY) || detectBrowserLang();
+  if (lang !== 'ko' && lang !== 'en') lang = 'en';
+
+  const I18N = {
+    ko: {
+      pageTitle: '클래식 카드 게임 컬렉션',
+      modes: {
+        klondike: '솔리테어 (클론다이크)',
+        freecell: '프리셀',
+        spider: '스파이더',
+        yukon: '유콘',
+        pyramid: '피라미드',
+        tripeaks: '트라이픽스'
+      },
+      draw1: '1장 뽑기',
+      draw3: '3장 뽑기',
+      suit1: '1무늬 (초급)',
+      suit2: '2무늬 (중급)',
+      suit4: '4무늬 (고급)',
+      solvableOn: '클리어 보장 ON',
+      solvableOff: '완전 무작위',
+      solvableTitle: '해법이 존재하는 클리어 가능 덱 우선 생성',
+      solvableToastOn: '새 게임부터 클리어 가능 덱을 우선 생성합니다.',
+      solvableToastOff: '완전 무작위 셔플 모드로 전환했습니다.',
+      newGame: '새 게임',
+      undo: '실행 취소',
+      undoTitle: '실행 취소 (Ctrl+Z)',
+      hint: '힌트',
+      hintTitle: '힌트 보기 (H)',
+      auto: '자동 완성',
+      sfxOn: '🔊 효과음',
+      sfxOff: '🔇 효과음',
+      sfxTitle: '효과음 켜기/끄기',
+      bgmOn: '🎵 배경음',
+      bgmOff: '🎵 끔',
+      bgmTitle: '배경음악 켜기/끄기',
+      bgmTracks: {
+        lounge: '재즈 라운지',
+        musicbox: '오르골',
+        ambient: '딥 앰비언트',
+        bossa: '보사노바',
+        lofi: '로파이 칠'
+      },
+      themes: { emerald: '에메랄드', navy: '네이비', burgundy: '버건디' },
+      helpBtn: '❓ 도움말',
+      helpBtnTitle: '게임 규칙 및 도움말',
+      helpTitle: '게임 규칙 및 도움말',
+      moves: (n) => `이동: ${n}`,
+      winTitle: '클리어 축하합니다!',
+      winStats: (m, t) => `이동 횟수: ${m}회 · 소요 시간: ${t}`,
+      winNext: '다음 판 시작',
+      spiderComplete: (n) => `완성 세트 +1 (${n}/8)`,
+      spiderEmptyCol: '빈 열이 있을 때는 카드를 분배할 수 없습니다.',
+      leftCount: (n) => `남은${n}`,
+      foundation: '파운데이션',
+      wasteName: '폐기 더미',
+      hintPyrKing: (lbl) => `${lbl} (K 단독 제거)`,
+      hintPyrPair: (a, b) => `${a} + ${b} = 13`,
+      hintPyrStock: '왼쪽 위 스톡에서 카드를 넘겨보세요.',
+      hintPyrNone: '더 이상 13을 만들 수 없습니다. 실행 취소를 활용해 보세요.',
+      hintPyrRow: (r, c) => `${r}행 ${c}`,
+      hintTpPick: (c, w) => `${c} 선택 가능 (기준: ${w})`,
+      hintTpStock: '왼쪽 위 스톡에서 새 기준 카드를 뽑으세요.',
+      hintTpNone: '이동할 수 있는 카드가 없습니다. 실행 취소를 활용해 보세요.',
+      hintWasteToF: (c) => `폐기 더미의 ${c} → 파운데이션`,
+      hintWasteToCol: (c, col) => `폐기 더미의 ${c} → ${col}번 열`,
+      hintColToF: (col, c) => `${col}번 열의 ${c} → 파운데이션`,
+      hintColToCol: (col, c, dst) => `${col}번 열 ${c} → ${dst}번 열`,
+      hintStock: '왼쪽 위 스톡에서 새 카드를 뽑으세요.',
+      hintNone: '바로 이동할 수 있는 수가 없습니다. 실행 취소를 활용해 보세요.',
+      controlsTip: '💡 <b>조작 팁:</b> 카드를 <b>드래그</b>하거나 <b>탭(클릭)</b>하면 알맞은 자리로 자동 이동합니다. · 단축키: <b>Ctrl+Z</b> 실행 취소, <b>H</b> 힌트',
+      rules: {
+        klondike: {
+          goal: '4개의 파운데이션(오른쪽 위)에 ♠, ♥, ♣, ♦ 각 무늬별로 A부터 K까지 순서대로 쌓으면 승리합니다.',
+          items: [
+            '테이블(7열)에서는 <b>빨간색과 검은색을 번갈아</b> 내림차순(K→Q→…→2→A)으로 쌓을 수 있습니다.',
+            '빈 열에는 <b>K</b>(또는 K로 시작하는 묶음)만 놓을 수 있습니다.',
+            '왼쪽 위 스톡을 클릭해 1장 또는 3장씩 폐기 더미로 뽑을 수 있습니다.'
+          ]
+        },
+        freecell: {
+          goal: '모든 카드를 오른쪽 위 4개의 파운데이션에 무늬별 A→K 순으로 올리면 승리합니다.',
+          items: [
+            '왼쪽 위 4개의 <b>프리셀(FREE)</b> 칸에는 어떤 카드든 1장씩 임시로 보관할 수 있습니다.',
+            '테이블(8열)에서는 색을 번갈아 내림차순으로 쌓고, 빈 열에는 어떤 카드든 놓을 수 있습니다.',
+            '한 번에 옮길 수 있는 연속 카드 수는 빈 프리셀과 빈 열의 개수에 따라 늘어납니다.'
+          ]
+        },
+        spider: {
+          goal: '같은 무늬로 K부터 A까지 13장을 순서대로 완성해 총 8세트를 만들면 승리합니다.',
+          items: [
+            '테이블(10열)에서는 무늬와 상관없이 내림차순(예: 8 위에 7)으로 놓을 수 있습니다.',
+            '단, <b>여러 장을 한꺼번에 옮기려면 모두 같은 무늬의 연속된 내림차순</b>이어야 합니다.',
+            '오른쪽 위/왼쪽 위 스톡을 클릭하면 모든 열에 1장씩 분배됩니다. (단, 빈 열이 없어야 분배 가능)'
+          ]
+        },
+        yukon: {
+          goal: '스톡 없이 테이블에 놓인 52장의 카드를 모두 파운데이션(무늬별 A→K)으로 올리면 승리합니다.',
+          items: [
+            '앞면으로 공개된 카드라면 <b>아래에 어떤 카드들이 쌓여 있든 상관없이</b> 그 카드와 아래 묶음을 통째로 옮길 수 있습니다.',
+            '목적지 카드와는 클론다이크처럼 <b>색이 다르고 숫자가 1 작은</b> 규칙으로 연결됩니다.',
+            '빈 열에는 <b>K</b>로 시작하는 카드(또는 묶음)만 놓을 수 있습니다.'
+          ]
+        },
+        pyramid: {
+          goal: '피라미드 형태로 쌓인 28장의 카드를 모두 제거하면 승리합니다.',
+          items: [
+            '아래 카드에 가려지지 않은(노출된) 카드 두 장을 선택해 <b>숫자의 합이 13</b>이 되면 제거됩니다. (A=1, J=11, Q=12)',
+            '<b>K(13)</b>는 한 번만 탭해도 단독으로 즉시 제거됩니다.',
+            '제거할 짝이 없으면 왼쪽 위 스톡을 클릭해 폐기 더미의 카드와 짝지을 수 있습니다.'
+          ]
+        },
+        tripeaks: {
+          goal: '3개의 봉우리에 놓인 28장의 카드를 모두 제거하면 승리합니다.',
+          items: [
+            '앞면으로 열린 카드 중 아래쪽 폐기 더미 기준 카드보다 숫자가 <b>1 크거나 1 작은 카드</b>를 탭해 제거합니다.',
+            '<b>K와 A는 서로 순환</b>하여 연결됩니다. (K ↔ A ↔ 2)',
+            '연속으로 카드를 제거하면 콤보가 올라가며, 이동할 카드가 없으면 스톡에서 새 기준 카드를 뽑습니다.'
+          ]
+        }
+      }
+    },
+    en: {
+      pageTitle: 'Classic Card Game Collection',
+      modes: {
+        klondike: 'Solitaire (Klondike)',
+        freecell: 'FreeCell',
+        spider: 'Spider',
+        yukon: 'Yukon',
+        pyramid: 'Pyramid',
+        tripeaks: 'TriPeaks'
+      },
+      draw1: 'Draw 1',
+      draw3: 'Draw 3',
+      suit1: '1 Suit (Easy)',
+      suit2: '2 Suits (Medium)',
+      suit4: '4 Suits (Hard)',
+      solvableOn: 'Solvable ON',
+      solvableOff: 'Full Random',
+      solvableTitle: 'Prefer deals verified to be solvable',
+      solvableToastOn: 'New games will prioritize solvable deals.',
+      solvableToastOff: 'Switched to pure random shuffle mode.',
+      newGame: 'New Game',
+      undo: 'Undo',
+      undoTitle: 'Undo (Ctrl+Z)',
+      hint: 'Hint',
+      hintTitle: 'Show Hint (H)',
+      auto: 'Auto Complete',
+      sfxOn: '🔊 SFX',
+      sfxOff: '🔇 SFX',
+      sfxTitle: 'Toggle Sound Effects',
+      bgmOn: '🎵 BGM',
+      bgmOff: '🎵 Off',
+      bgmTitle: 'Toggle Background Music',
+      bgmTracks: {
+        lounge: 'Jazz Lounge',
+        musicbox: 'Music Box',
+        ambient: 'Deep Ambient',
+        bossa: 'Bossa Nova',
+        lofi: 'Lo-Fi Chill'
+      },
+      themes: { emerald: 'Emerald', navy: 'Navy', burgundy: 'Burgundy' },
+      helpBtn: '❓ Help',
+      helpBtnTitle: 'Game Rules & Help',
+      helpTitle: 'Game Rules & Help',
+      moves: (n) => `Moves: ${n}`,
+      winTitle: 'You Win!',
+      winStats: (m, t) => `Moves: ${m} · Time: ${t}`,
+      winNext: 'Play Again',
+      spiderComplete: (n) => `Set Completed +1 (${n}/8)`,
+      spiderEmptyCol: 'Fill all empty columns before dealing.',
+      leftCount: (n) => `Left ${n}`,
+      foundation: 'Foundation',
+      wasteName: 'Waste',
+      hintPyrKing: (lbl) => `${lbl} (King removes alone)`,
+      hintPyrPair: (a, b) => `${a} + ${b} = 13`,
+      hintPyrStock: 'Draw a card from the top-left stock.',
+      hintPyrNone: 'No 13-pairs left. Try Undo.',
+      hintPyrRow: (r, c) => `Row ${r} ${c}`,
+      hintTpPick: (c, w) => `Tap ${c} (Waste: ${w})`,
+      hintTpStock: 'Draw a new card from the top-left stock.',
+      hintTpNone: 'No playable cards. Try Undo.',
+      hintWasteToF: (c) => `Waste ${c} → Foundation`,
+      hintWasteToCol: (c, col) => `Waste ${c} → Col ${col}`,
+      hintColToF: (col, c) => `Col ${col} ${c} → Foundation`,
+      hintColToCol: (col, c, dst) => `Col ${col} ${c} → Col ${dst}`,
+      hintStock: 'Draw a new card from the top-left stock.',
+      hintNone: 'No immediate moves found. Try Undo.',
+      controlsTip: '💡 <b>Controls:</b> <b>Drag</b> cards or <b>Tap/Click</b> to auto-move. · Shortcuts: <b>Ctrl+Z</b> Undo, <b>H</b> Hint',
+      rules: {
+        klondike: {
+          goal: 'Build all 4 Foundations (top right) up by suit from Ace to King.',
+          items: [
+            'On the 7 tableau columns, stack cards in <b>alternating colors</b> and descending rank (K→Q→…→2→A).',
+            'Only a <b>King</b> (or a stack led by a King) can fill an empty column.',
+            'Click the top-left stock to draw 1 or 3 cards to the waste pile.'
+          ]
+        },
+        freecell: {
+          goal: 'Move all 52 cards to the 4 Foundations (top right) by suit from Ace to King.',
+          items: [
+            'The 4 <b>FreeCells (FREE)</b> at top-left can each hold 1 temporary card.',
+            'On the 8 tableau columns, stack in alternating colors descending; any card can go into an empty column.',
+            'The number of ordered cards you can move at once scales with empty FreeCells and empty columns.'
+          ]
+        },
+        spider: {
+          goal: 'Complete 8 full same-suit runs from King down to Ace to win.',
+          items: [
+            'You can place any card on a rank 1 higher regardless of suit.',
+            'However, you can only drag a <b>multi-card stack if all cards share the same suit</b> in sequence.',
+            'Click the stock to deal 1 card to every column (all columns must be non-empty).'
+          ]
+        },
+        yukon: {
+          goal: 'With no stock pile, move all 52 cards to the 4 Foundations (Ace to King by suit).',
+          items: [
+            'You can grab <b>any face-up card together with all cards on top of it</b>, even if they are not in sequence.',
+            'Drop onto a card of <b>opposite color and 1 higher rank</b> (same as Klondike).',
+            'Only a <b>King</b> (or stack led by a King) can be placed in an empty column.'
+          ]
+        },
+        pyramid: {
+          goal: 'Clear all 28 cards from the pyramid to win.',
+          items: [
+            'Select two uncovered cards whose ranks <b>sum to 13</b> to remove them (A=1, J=11, Q=12).',
+            'A <b>King (13)</b> can be tapped once to remove immediately.',
+            'Draw from the top-left stock to pair waste cards with exposed pyramid cards.'
+          ]
+        },
+        tripeaks: {
+          goal: 'Clear all 28 cards across the 3 peaks to win.',
+          items: [
+            'Tap any uncovered card that is <b>1 rank higher or lower</b> than the waste card.',
+            '<b>Kings and Aces wrap around</b> (K ↔ A ↔ 2).',
+            'Chain removals for a combo; click the stock when no moves remain.'
+          ]
+        }
+      }
+    }
+  };
+
+  function tr() {
+    return I18N[lang] || I18N.en;
+  }
+
+  let helpTab = 'klondike';
+  function renderHelpModal() {
+    const t = tr();
+    helpTitle.textContent = t.helpTitle;
+    const modeKeys = ['klondike', 'freecell', 'spider', 'yukon', 'pyramid', 'tripeaks'];
+    helpTabs.innerHTML = '';
+    for (const k of modeKeys) {
+      const b = document.createElement('button');
+      b.textContent = t.modes[k];
+      if (k === helpTab) b.classList.add('active');
+      b.addEventListener('click', () => {
+        audio.uiClick();
+        helpTab = k;
+        renderHelpModal();
+      });
+      helpTabs.appendChild(b);
+    }
+    const r = t.rules[helpTab];
+    const itemsHtml = r.items.map(it => `<li>${it}</li>`).join('');
+    helpBody.innerHTML = `
+      <h3>${t.modes[helpTab]}</h3>
+      <p style="margin:0 0 8px;color:#e2e8f0;">${r.goal}</p>
+      <ul>${itemsHtml}</ul>
+      <div class="help-tips">${t.controlsTip}</div>
+    `;
+  }
+
+  function applyTranslations() {
+    const t = tr();
+    document.documentElement.lang = lang;
+    document.title = t.pageTitle;
+    selLang.value = lang;
+
+    for (const opt of selMode.options) {
+      if (t.modes[opt.value]) opt.textContent = t.modes[opt.value];
+    }
+    for (const opt of selBgm.options) {
+      if (t.bgmTracks[opt.value]) opt.textContent = t.bgmTracks[opt.value];
+    }
+    for (const opt of selTheme.options) {
+      if (t.themes[opt.value]) opt.textContent = t.themes[opt.value];
+    }
+    updateSubOptions();
+
+    btnSolvable.textContent = solvableGuarantee ? t.solvableOn : t.solvableOff;
+    btnSolvable.title = t.solvableTitle;
+    btnNew.textContent = t.newGame;
+    btnUndo.textContent = t.undo;
+    btnUndo.title = t.undoTitle;
+    btnHint.textContent = t.hint;
+    btnHint.title = t.hintTitle;
+    btnAuto.textContent = t.auto;
+    btnHelp.textContent = t.helpBtn;
+    btnHelp.title = t.helpBtnTitle;
+    winTitle.textContent = t.winTitle;
+    btnWinNew.textContent = t.winNext;
+    if (gameWon) winStats.textContent = t.winStats(moves, formatTime(elapsedSec));
+
+    audio.updateButtons();
+    updateHud();
+    if (helpModal.classList.contains('open')) renderHelpModal();
+    if (state) requestRender();
+  }
 
   // --- Web Audio Engine (SFX & Ambient BGM) ---
   const audio = (() => {
@@ -525,10 +928,13 @@
     }
 
     function updateButtons() {
+      const t = tr();
       btnSfx.classList.toggle('active', sfxOn);
-      btnSfx.textContent = sfxOn ? '🔊 효과음' : '🔇 효과음';
+      btnSfx.textContent = sfxOn ? t.sfxOn : t.sfxOff;
+      btnSfx.title = t.sfxTitle;
       btnBgm.classList.toggle('active', bgmOn);
-      btnBgm.textContent = bgmOn ? '🎵 배경음' : '🎵 끔';
+      btnBgm.textContent = bgmOn ? t.bgmOn : t.bgmOff;
+      btnBgm.title = t.bgmTitle;
       selBgm.value = bgmTrack;
     }
 
@@ -681,15 +1087,16 @@
   }
 
   function updateSubOptions() {
+    const t = tr();
     selOpt.innerHTML = '';
     if (mode === 'klondike') {
       selOpt.style.display = 'inline-block';
-      selOpt.innerHTML = '<option value="1">1장 뽑기</option><option value="3">3장 뽑기</option>';
+      selOpt.innerHTML = `<option value="1">${t.draw1}</option><option value="3">${t.draw3}</option>`;
       if (subOption !== '1' && subOption !== '3') subOption = '1';
       selOpt.value = subOption;
     } else if (mode === 'spider') {
       selOpt.style.display = 'inline-block';
-      selOpt.innerHTML = '<option value="1">1무늬 (초급)</option><option value="2">2무늬 (중급)</option><option value="4">4무늬 (고급)</option>';
+      selOpt.innerHTML = `<option value="1">${t.suit1}</option><option value="2">${t.suit2}</option><option value="4">${t.suit4}</option>`;
       if (!['1', '2', '4'].includes(subOption)) subOption = '1';
       selOpt.value = subOption;
     } else {
@@ -1271,7 +1678,7 @@
     if (col.length > 0 && !col[col.length - 1].faceUp) {
       col[col.length - 1].faceUp = true;
     }
-    showToast(`완성 세트 +1 (${state.completed}/8)`);
+    showToast(tr().spiderComplete(state.completed));
     audio.spiderComplete();
     return true;
   }
@@ -1290,7 +1697,7 @@
     }
     if (won) {
       gameWon = true;
-      winStats.textContent = `이동 횟수: ${moves}회 · 소요 시간: ${formatTime(elapsedSec)}`;
+      winStats.textContent = tr().winStats(moves, formatTime(elapsedSec));
       winModal.classList.add('open');
       audio.win();
     }
@@ -1706,7 +2113,7 @@
     } else if (state.mode === 'spider') {
       if (state.stock.length === 0) return;
       if (state.tableau.some(col => col.length === 0)) {
-        showToast('빈 열이 있을 때는 카드를 분배할 수 없습니다.');
+        showToast(tr().spiderEmptyCol);
         audio.invalid();
         return;
       }
@@ -2249,6 +2656,7 @@
   // --- Hint Finder ---
   function findHint() {
     if (gameWon) return;
+    const t = tr();
 
     if (state.mode === 'pyramid') {
       const exposed = [];
@@ -2257,30 +2665,30 @@
           const card = state.pyramid[r][c];
           if (card && isPyramidExposed(r, c)) {
             const pos = getPyramidCardPos(r, c);
-            exposed.push({ card, x: pos.x, y: pos.y, label: `${r + 1}행 ${rankLabel(card.rank)}${card.suit}` });
+            exposed.push({ card, x: pos.x, y: pos.y, label: t.hintPyrRow(r + 1, `${rankLabel(card.rank)}${card.suit}`) });
           }
         }
       }
       if (state.waste.length > 0) {
         const w = state.waste[state.waste.length - 1];
-        exposed.push({ card: w, x: colX(1), y: layout.topY, label: `폐기 더미 ${rankLabel(w.rank)}${w.suit}` });
+        exposed.push({ card: w, x: colX(1), y: layout.topY, label: `${t.wasteName} ${rankLabel(w.rank)}${w.suit}` });
       }
       for (const item of exposed) {
         if (item.card.rank === 13) {
-          return { x: item.x, y: item.y, msg: `${item.label} (K 단독 제거)` };
+          return { x: item.x, y: item.y, msg: t.hintPyrKing(item.label) };
         }
       }
       for (let i = 0; i < exposed.length; i++) {
         for (let j = i + 1; j < exposed.length; j++) {
           if (exposed[i].card.rank + exposed[j].card.rank === 13) {
-            return { x: exposed[i].x, y: exposed[i].y, msg: `${exposed[i].label} + ${exposed[j].label} = 13` };
+            return { x: exposed[i].x, y: exposed[i].y, msg: t.hintPyrPair(exposed[i].label, exposed[j].label) };
           }
         }
       }
       if (state.stock.length > 0 || state.waste.length > 0) {
-        return { x: colX(0), y: layout.topY, msg: '왼쪽 위 스톡에서 카드를 넘겨보세요.' };
+        return { x: colX(0), y: layout.topY, msg: t.hintPyrStock };
       }
-      return { x: -1, y: -1, msg: '더 이상 13을 만들 수 없습니다. 실행 취소를 활용해 보세요.' };
+      return { x: -1, y: -1, msg: t.hintPyrNone };
     }
 
     if (state.mode === 'tripeaks') {
@@ -2291,15 +2699,15 @@
             const card = state.peaks[r][c];
             if (card && card.faceUp && isTriPeaksAdjacent(card.rank, wasteTop.rank)) {
               const pos = getTriPeaksCardPos(r, c);
-              return { x: pos.x, y: pos.y, msg: `${rankLabel(card.rank)}${card.suit} 선택 가능 (기준: ${rankLabel(wasteTop.rank)})` };
+              return { x: pos.x, y: pos.y, msg: t.hintTpPick(`${rankLabel(card.rank)}${card.suit}`, rankLabel(wasteTop.rank)) };
             }
           }
         }
       }
       if (state.stock.length > 0) {
-        return { x: colX(0), y: layout.topY, msg: '왼쪽 위 스톡에서 새 기준 카드를 뽑으세요.' };
+        return { x: colX(0), y: layout.topY, msg: t.hintTpStock };
       }
-      return { x: -1, y: -1, msg: '이동할 수 있는 카드가 없습니다. 실행 취소를 활용해 보세요.' };
+      return { x: -1, y: -1, msg: t.hintTpNone };
     }
 
     // Check waste or tableau moves
@@ -2307,12 +2715,12 @@
       const c = state.waste[state.waste.length - 1];
       const fIdx = SUITS.indexOf(c.suit);
       if (state.foundations[fIdx].length + 1 === c.rank) {
-        return { x: colX(1), y: layout.topY, msg: `폐기 더미의 ${rankLabel(c.rank)}${c.suit} → 파운데이션` };
+        return { x: colX(1), y: layout.topY, msg: t.hintWasteToF(`${rankLabel(c.rank)}${c.suit}`) };
       }
       for (let col = 0; col < 7; col++) {
         const dst = state.tableau[col];
         if ((dst.length === 0 && c.rank === 13) || (dst.length > 0 && canStackKlondike(c, dst[dst.length - 1]))) {
-          return { x: colX(1), y: layout.topY, msg: `폐기 더미의 ${rankLabel(c.rank)}${c.suit} → ${col + 1}번 열` };
+          return { x: colX(1), y: layout.topY, msg: t.hintWasteToCol(`${rankLabel(c.rank)}${c.suit}`, col + 1) };
         }
       }
     }
@@ -2329,7 +2737,7 @@
         if (sub.length === 1 && (state.mode === 'klondike' || state.mode === 'freecell' || state.mode === 'yukon')) {
           const fIdx = SUITS.indexOf(lead.suit);
           if (state.foundations[fIdx].length + 1 === lead.rank) {
-            return { x: colX(c), y: getTableauCardY(col, i), msg: `${c + 1}번 열의 ${rankLabel(lead.rank)}${lead.suit} → 파운데이션` };
+            return { x: colX(c), y: getTableauCardY(col, i), msg: t.hintColToF(c + 1, `${rankLabel(lead.rank)}${lead.suit}`) };
           }
         }
         for (let dstIdx = 0; dstIdx < state.tableau.length; dstIdx++) {
@@ -2338,15 +2746,15 @@
           if (state.mode === 'klondike' || state.mode === 'yukon') {
             if ((dst.length === 0 && lead.rank === 13 && i > 0) ||
                 (dst.length > 0 && canStackKlondike(lead, dst[dst.length - 1]))) {
-              return { x: colX(c), y: getTableauCardY(col, i), msg: `${c + 1}번 열 ${rankLabel(lead.rank)}${lead.suit} → ${dstIdx + 1}번 열` };
+              return { x: colX(c), y: getTableauCardY(col, i), msg: t.hintColToCol(c + 1, `${rankLabel(lead.rank)}${lead.suit}`, dstIdx + 1) };
             }
           } else if (state.mode === 'freecell') {
             if (sub.length <= maxFreeCellMovable(dst.length === 0) && dst.length > 0 && canStackKlondike(lead, dst[dst.length - 1])) {
-              return { x: colX(c), y: getTableauCardY(col, i), msg: `${c + 1}번 열 ${rankLabel(lead.rank)}${lead.suit} → ${dstIdx + 1}번 열` };
+              return { x: colX(c), y: getTableauCardY(col, i), msg: t.hintColToCol(c + 1, `${rankLabel(lead.rank)}${lead.suit}`, dstIdx + 1) };
             }
           } else if (state.mode === 'spider') {
             if (dst.length > 0 && dst[dst.length - 1].rank === lead.rank + 1) {
-              return { x: colX(c), y: getTableauCardY(col, i), msg: `${c + 1}번 열 ${rankLabel(lead.rank)}${lead.suit} → ${dstIdx + 1}번 열` };
+              return { x: colX(c), y: getTableauCardY(col, i), msg: t.hintColToCol(c + 1, `${rankLabel(lead.rank)}${lead.suit}`, dstIdx + 1) };
             }
           }
         }
@@ -2354,9 +2762,9 @@
     }
 
     if ((state.mode === 'klondike' || state.mode === 'spider') && state.stock.length > 0) {
-      return { x: colX(0), y: layout.topY, msg: '왼쪽 위 스톡에서 새 카드를 뽑으세요.' };
+      return { x: colX(0), y: layout.topY, msg: t.hintStock };
     }
-    return { x: -1, y: -1, msg: '바로 이동할 수 있는 수가 없습니다. 실행 취소를 활용해 보세요.' };
+    return { x: -1, y: -1, msg: t.hintNone };
   }
 
   // --- Dirty-Flag Rendering Loop ---
@@ -2666,7 +3074,7 @@
           ctx.drawImage(getCardSprite(renderCard, true), colX(1), topY, cardW, cardH);
         }
       }
-      ctx.drawImage(getSlotSprite(state.combo > 1 ? `x${state.combo}` : `남은${state.stock.length}`), colX(9), topY, cardW, cardH);
+      ctx.drawImage(getSlotSprite(state.combo > 1 ? `x${state.combo}` : tr().leftCount(state.stock.length)), colX(9), topY, cardW, cardH);
 
       // Draw TriPeaks rows
       for (let r = 0; r < 4; r++) {
@@ -2736,7 +3144,7 @@
   }
 
   function updateHud() {
-    hudMoves.textContent = `이동: ${moves}`;
+    hudMoves.textContent = tr().moves(moves);
     hudTime.textContent = formatTime(elapsedSec);
   }
 
@@ -2774,8 +3182,35 @@
     audio.uiClick();
     solvableGuarantee = !solvableGuarantee;
     btnSolvable.classList.toggle('active', solvableGuarantee);
-    btnSolvable.textContent = solvableGuarantee ? '클리어 보장 ON' : '완전 무작위';
-    showToast(solvableGuarantee ? '새 게임부터 클리어 가능 덱을 우선 생성합니다.' : '완전 무작위 셔플 모드로 전환했습니다.');
+    const t = tr();
+    btnSolvable.textContent = solvableGuarantee ? t.solvableOn : t.solvableOff;
+    showToast(solvableGuarantee ? t.solvableToastOn : t.solvableToastOff);
+  });
+
+  selLang.addEventListener('change', () => {
+    audio.uiClick();
+    lang = selLang.value;
+    localStorage.setItem(LANG_KEY, lang);
+    applyTranslations();
+  });
+
+  btnHelp.addEventListener('click', () => {
+    audio.uiClick();
+    helpTab = mode;
+    renderHelpModal();
+    helpModal.classList.add('open');
+  });
+
+  btnHelpClose.addEventListener('click', () => {
+    audio.uiClick();
+    helpModal.classList.remove('open');
+  });
+
+  helpModal.addEventListener('click', (e) => {
+    if (e.target === helpModal) {
+      audio.uiClick();
+      helpModal.classList.remove('open');
+    }
   });
 
   btnNew.addEventListener('click', () => {
@@ -2828,7 +3263,9 @@
   });
 
   window.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    if (e.key === 'Escape' && helpModal.classList.contains('open')) {
+      helpModal.classList.remove('open');
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       btnUndo.click();
     } else if (e.key.toLowerCase() === 'h') {
@@ -2860,8 +3297,7 @@
   window.addEventListener('resize', resizeCanvas);
 
   // --- Boot ---
-  audio.updateButtons();
-  updateSubOptions();
+  applyTranslations();
   startNewGame();
   resizeCanvas();
 })();
