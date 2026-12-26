@@ -917,27 +917,69 @@
 
     if (!ensureSolvable) return buildRandom();
 
-    for (let attempt = 0; attempt < 35; attempt++) {
+    for (let attempt = 0; attempt < 40; attempt++) {
       const s = buildRandom();
-      let openMoves = 0;
+      if (verifyYukonQuick(s)) return s;
+    }
+    return buildRandom();
+  }
+
+  function verifyYukonQuick(initState) {
+    const sim = cloneState(initState);
+    let progress = 0;
+    const seen = new Set();
+    for (let step = 0; step < 45; step++) {
+      let moved = false;
+      // 1. Move top cards to foundations
       for (let c = 0; c < 7; c++) {
-        const col = s.tableau[c];
+        const col = sim.tableau[c];
+        if (!col.length) continue;
         const top = col[col.length - 1];
-        if (top.rank === 1) openMoves += 2;
-        for (let i = 0; i < col.length; i++) {
+        const fIdx = SUITS.indexOf(top.suit);
+        if (sim.foundations[fIdx].length + 1 === top.rank) {
+          sim.foundations[fIdx].push(col.pop());
+          if (col.length && !col[col.length - 1].faceUp) {
+            col[col.length - 1].faceUp = true;
+            progress += 2;
+          }
+          progress += 2;
+          moved = true;
+          break;
+        }
+      }
+      if (moved) continue;
+
+      // 2. Move any face-up sub-stack that uncovers a face-down card or empties a column
+      for (let c = 0; c < 7 && !moved; c++) {
+        const col = sim.tableau[c];
+        for (let i = 0; i < col.length && !moved; i++) {
           if (!col[i].faceUp) continue;
+          const uncoversDown = i > 0 && !col[i - 1].faceUp;
+          if (!uncoversDown && i !== 0) continue;
+          const lead = col[i];
+          const moveKey = `${lead.id}_${c}`;
+          if (seen.has(moveKey)) continue;
           for (let dst = 0; dst < 7; dst++) {
             if (dst === c) continue;
-            const dstTop = s.tableau[dst][s.tableau[dst].length - 1];
-            if (isRed(col[i].suit) !== isRed(dstTop.suit) && col[i].rank + 1 === dstTop.rank) {
-              openMoves++;
+            const dstCol = sim.tableau[dst];
+            if ((dstCol.length === 0 && lead.rank === 13 && i > 0) ||
+                (dstCol.length > 0 && canStackKlondike(lead, dstCol[dstCol.length - 1]))) {
+              seen.add(moveKey);
+              dstCol.push(...col.splice(i));
+              if (col.length && !col[col.length - 1].faceUp) {
+                col[col.length - 1].faceUp = true;
+                progress += 2;
+              }
+              progress++;
+              moved = true;
+              break;
             }
           }
         }
       }
-      if (openMoves >= 4) return s;
+      if (!moved) break;
     }
-    return buildRandom();
+    return progress >= 8;
   }
 
   function dealPyramid(ensureSolvable) {
@@ -965,25 +1007,95 @@
 
     if (!ensureSolvable) return buildRandom();
 
-    for (let attempt = 0; attempt < 40; attempt++) {
+    for (let attempt = 0; attempt < 60; attempt++) {
       const s = buildRandom();
-      const exposed = s.pyramid[6];
-      let pairs = 0;
-      for (let i = 0; i < exposed.length; i++) {
-        if (exposed[i].rank === 13) pairs++;
-        for (let j = i + 1; j < exposed.length; j++) {
-          if (exposed[i].rank + exposed[j].rank === 13) pairs++;
-        }
-      }
-      if (pairs >= 2) return s;
+      if (verifyPyramidSolvable(s)) return s;
     }
     return buildRandom();
   }
 
+  function verifyPyramidSolvable(initState) {
+    // Fast bounded DFS solver on pyramid bitmask + stock/waste state
+    const pCards = [];
+    for (let r = 0; r < 7; r++) {
+      for (let c = 0; c <= r; c++) {
+        pCards.push({ r, c, rank: initState.pyramid[r][c].rank });
+      }
+    }
+    const idxOf = (r, c) => (r * (r + 1)) / 2 + c;
+    const stockRanks = initState.stock.map(c => c.rank);
+    let nodes = 0;
+    const MAX_NODES = 2500;
+    const visited = new Set();
+
+    function dfs(mask, stockArr, wasteArr, recycles) {
+      if (mask === 0) return true;
+      if (++nodes > MAX_NODES) return false;
+
+      const wasteTop = wasteArr.length ? wasteArr[wasteArr.length - 1] : 0;
+      const key = `${mask}|${stockArr.length}|${wasteArr.length}|${wasteTop}|${recycles}`;
+      if (visited.has(key)) return false;
+      visited.add(key);
+
+      // Find exposed pyramid indices
+      const exposed = [];
+      for (let r = 0; r < 7; r++) {
+        for (let c = 0; c <= r; c++) {
+          const idx = idxOf(r, c);
+          if (!((mask >> idx) & 1)) continue;
+          if (r === 6 || (!((mask >> idxOf(r + 1, c)) & 1) && !((mask >> idxOf(r + 1, c + 1)) & 1))) {
+            exposed.push(idx);
+          }
+        }
+      }
+
+      // 1. Remove any exposed King immediately (always optimal)
+      for (const idx of exposed) {
+        if (pCards[idx].rank === 13) {
+          if (dfs(mask & ~(1 << idx), stockArr, wasteArr, recycles)) return true;
+          return false;
+        }
+      }
+      if (wasteTop === 13) {
+        if (dfs(mask, stockArr, wasteArr.slice(0, -1), recycles)) return true;
+        return false;
+      }
+
+      // 2. Pair two exposed pyramid cards
+      for (let i = 0; i < exposed.length; i++) {
+        for (let j = i + 1; j < exposed.length; j++) {
+          const a = exposed[i], b = exposed[j];
+          if (pCards[a].rank + pCards[b].rank === 13) {
+            if (dfs(mask & ~(1 << a) & ~(1 << b), stockArr, wasteArr, recycles)) return true;
+          }
+        }
+      }
+
+      // 3. Pair exposed pyramid card with wasteTop
+      if (wasteTop > 0) {
+        for (const idx of exposed) {
+          if (pCards[idx].rank + wasteTop === 13) {
+            if (dfs(mask & ~(1 << idx), stockArr, wasteArr.slice(0, -1), recycles)) return true;
+          }
+        }
+      }
+
+      // 4. Draw from stock or recycle waste
+      if (stockArr.length > 0) {
+        const nextStock = stockArr.slice(0, -1);
+        const nextWaste = wasteArr.concat(stockArr[stockArr.length - 1]);
+        if (dfs(mask, nextStock, nextWaste, recycles)) return true;
+      } else if (wasteArr.length > 0 && recycles < 3) {
+        const nextStock = wasteArr.slice().reverse();
+        if (dfs(mask, nextStock, [], recycles + 1)) return true;
+      }
+      return false;
+    }
+
+    return dfs((1 << 28) - 1, stockRanks, [], 0);
+  }
+
   function dealTriPeaks(ensureSolvable) {
-    // 4 rows:
-    // row 0: 3 peaks at col indices [0, 3, 6] mapped to 10-col grid offsets
-    // row 1: 6 cards, row 2: 9 cards, row 3: 10 cards
     const buildRandom = () => {
       const deck = shuffle(makeDeck(SUITS));
       const rowSizes = [3, 6, 9, 10];
@@ -1010,14 +1122,77 @@
 
     if (!ensureSolvable) return buildRandom();
 
-    for (let attempt = 0; attempt < 40; attempt++) {
-      const s = buildRandom();
-      const wRank = s.waste[0].rank;
-      const matches = s.peaks[3].filter(c => {
-        const d = Math.abs(c.rank - wRank);
-        return d === 1 || d === 12;
-      }).length;
-      if (matches >= 2) return s;
+    // Reverse construction: build a guaranteed 100% solvable 28-card peak + stock sequence
+    const rowSizes = [3, 6, 9, 10];
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const unused = shuffle(makeDeck(SUITS));
+      const peaks = rowSizes.map(len => Array(len).fill(null));
+      const firstWaste = unused.pop();
+      firstWaste.faceUp = true;
+
+      let currentRank = firstWaste.rank;
+      const stockDraws = [];
+      let available = [];
+      for (let c = 0; c < 10; c++) available.push({ r: 3, c });
+      let placed = 0;
+      let failed = false;
+
+      while (placed < 28) {
+        const adjIdx = [];
+        for (let i = 0; i < unused.length; i++) {
+          if (isTriPeaksAdjacent(unused[i].rank, currentRank)) adjIdx.push(i);
+        }
+
+        const stockLeft = 23 - stockDraws.length;
+        const canDraw = stockLeft > 0 && unused.length > (28 - placed);
+        const shouldPlace = adjIdx.length > 0 && (!canDraw || Math.random() < 0.8);
+
+        if (shouldPlace) {
+          const pickUnusedPos = adjIdx[Math.floor(Math.random() * adjIdx.length)];
+          const card = unused.splice(pickUnusedPos, 1)[0];
+          const slotIdx = Math.floor(Math.random() * available.length);
+          const slot = available.splice(slotIdx, 1)[0];
+          card.faceUp = slot.r === 3;
+          peaks[slot.r][slot.c] = card;
+          placed++;
+          currentRank = card.rank;
+
+          // Unlock any parent in row (slot.r - 1) whose both children are now placed
+          if (slot.r > 0) {
+            const pr = slot.r - 1;
+            for (let pc = 0; pc < rowSizes[pr]; pc++) {
+              if (peaks[pr][pc] !== null) continue;
+              if (available.some(a => a.r === pr && a.c === pc)) continue;
+              const [c1, c2] = getTriPeaksChildren(pr, pc);
+              if (peaks[slot.r][c1] !== null && peaks[slot.r][c2] !== null) {
+                available.push({ r: pr, c: pc });
+              }
+            }
+          }
+        } else if (canDraw) {
+          const sCard = unused.pop();
+          sCard.faceUp = false;
+          stockDraws.push(sCard);
+          currentRank = sCard.rank;
+        } else {
+          failed = true;
+          break;
+        }
+      }
+
+      if (!failed) {
+        // Put remaining unused cards at bottom of stock, then reverse stockDraws so pop() yields them in order
+        unused.forEach(c => { c.faceUp = false; });
+        const stock = unused.concat(stockDraws.reverse());
+        return {
+          mode: 'tripeaks',
+          peaks,
+          tableau: [],
+          stock,
+          waste: [firstWaste],
+          combo: 0
+        };
+      }
     }
     return buildRandom();
   }
